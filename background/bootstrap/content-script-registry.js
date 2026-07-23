@@ -19,6 +19,7 @@
     'content/signup-page-detector.js',
     'content/signup-page-orchestrator.js',
     'content/signup-page.js',
+    'content/manual-email-verification.js',
   ]);
 
   function normalizeInjectFileList(files = []) {

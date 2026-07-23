@@ -20,6 +20,16 @@ function getAuthPageDetectors() {
   return rootScope.MultiPageAuthPageDetectors || {};
 }
 
+function attachManualEmailVerificationPageStateAdapter() {
+  const rootScope = typeof self !== 'undefined' ? self : window;
+  rootScope.MultiPageManualEmailVerificationPageStateAdapter = {
+    getSignupVerificationPostSubmitState,
+    getSetGptPasswordPageState,
+  };
+}
+
+attachManualEmailVerificationPageStateAdapter();
+
 if (document.documentElement.getAttribute(SIGNUP_PAGE_LISTENER_SENTINEL) !== '1') {
   document.documentElement.setAttribute(SIGNUP_PAGE_LISTENER_SENTINEL, '1');
 
