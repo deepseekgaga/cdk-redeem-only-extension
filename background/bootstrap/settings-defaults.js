@@ -67,6 +67,7 @@
       upiCredentialMembershipCheckTotpLookupKey: '',
       setGptPasswordVerificationWaitSeconds: 10,
       signupVerificationCodeWaitSeconds: 10,
+      manualEmailVerificationEnabled: false,
       upiRedeemCdkeyPoolText: '',
       upiRedeemCdkeyUsage: {},
       idealRedeemCdkeyPoolText: '',

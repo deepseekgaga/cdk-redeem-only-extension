@@ -21,3 +21,18 @@ test('background settings normalization recognizes PIX canonical pool fields', (
   assert.match(source, /case 'pixChannelRedeemCdkeyPoolText':/);
   assert.match(source, /case 'pixChannelRedeemCdkeyUsage':/);
 });
+
+test('manual email verification setting defaults to disabled', () => {
+  const defaults = globalThis.MultiPageBackgroundSettingsDefaults.create().PERSISTED_SETTING_DEFAULTS;
+  assert.equal(defaults.manualEmailVerificationEnabled, false);
+});
+
+test('manual email verification setting normalizes with ordinary Boolean semantics', () => {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'background.js'), 'utf8');
+  const switchStart = source.indexOf('function normalizePersistentSettingValue');
+  const switchEnd = source.indexOf('function buildPersistentSettingsPayload', switchStart);
+  const normalizerSource = source.slice(switchStart, switchEnd);
+
+  assert.match(normalizerSource, /case 'manualEmailVerificationEnabled':\s*return Boolean\(value\);/);
+  assert.doesNotMatch(normalizerSource, /case 'manualEmailVerificationEnabled':\s*return true;/);
+});

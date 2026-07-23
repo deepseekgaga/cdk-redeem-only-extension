@@ -268,6 +268,7 @@ const {
   inputCustomEmailPoolImport,
   btnCustomEmailPoolImport,
   inputSignupVerificationCodeWaitSeconds,
+  inputManualEmailVerificationEnabled,
   customEmailPoolSummary,
   inputCustomEmailPoolSearch,
   selectCustomEmailPoolFilter,
@@ -740,6 +741,7 @@ with (appState.createScope()) {
       inputRemovedContactVerificationUrl,
       inputSetGptPasswordVerificationWaitSeconds,
       inputSignupVerificationCodeWaitSeconds,
+      inputManualEmailVerificationEnabled,
       inputStep6CookieCleanupEnabled,
       inputTempEmailAdminAuth,
       inputTempEmailBaseUrl,
@@ -3046,6 +3048,9 @@ with (appState.createScope()) {
       normalizedState.setGptPasswordVerificationWaitSeconds ?? normalizedState.signupVerificationCodeWaitSeconds,
       DEFAULT_SET_GPT_PASSWORD_VERIFICATION_WAIT_SECONDS
     );
+    if (inputManualEmailVerificationEnabled) {
+      inputManualEmailVerificationEnabled.checked = Boolean(normalizedState.manualEmailVerificationEnabled);
+    }
     syncUpiRedeemAfterModeControls((normalizedState.upiRedeemContinueAfterRedeem ?? normalizedState.pixRedeemContinueAfterRedeem) === true ? false : true);
     if (inputVpsUrl) {
       inputVpsUrl.value = normalizedState.vpsUrl || '';
@@ -5206,6 +5211,9 @@ with (appState.createScope()) {
       customEmailPoolEntries: normalizedCustomEmailPoolEntries,
       selectedCustomEmailPoolEmail: String(latestState?.selectedCustomEmailPoolEmail || '').trim().toLowerCase(),
       signupVerificationCodeWaitSeconds: resolveSharedVerificationCodeWaitSeconds(latestState),
+      manualEmailVerificationEnabled: typeof inputManualEmailVerificationEnabled !== 'undefined' && inputManualEmailVerificationEnabled
+        ? Boolean(inputManualEmailVerificationEnabled.checked)
+        : false,
       autoDeleteUsedIcloudAlias: checkboxAutoDeleteIcloud?.checked,
       icloudHostPreference: selectIcloudHostPreference?.value || 'auto',
       icloudTargetMailboxType: normalizedIcloudTargetMailboxType,
@@ -6934,6 +6942,10 @@ const settingsFieldBindings = window.SidepanelSettingsFieldBindings.createSettin
       latestState?.setGptPasswordVerificationWaitSeconds ?? latestState?.signupVerificationCodeWaitSeconds
     );
     saveSettings({ silent: true }).catch(() => { });
+  });
+  settingsFieldBindings.bindChange(inputManualEmailVerificationEnabled, {
+    key: 'manualEmailVerificationEnabled',
+    normalize: (value) => Boolean(value),
   });
   
   selectMail2925PoolAccount?.addEventListener('change', async () => {

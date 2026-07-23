@@ -240,6 +240,7 @@
     const inputCustomEmailPoolImport = document.getElementById('input-custom-email-pool-import');
     const btnCustomEmailPoolImport = document.getElementById('btn-custom-email-pool-import');
     const inputSignupVerificationCodeWaitSeconds = document.getElementById('input-signup-verification-code-wait-seconds');
+    const inputManualEmailVerificationEnabled = document.getElementById('input-manual-email-verification-enabled');
     const customEmailPoolSummary = document.getElementById('custom-email-pool-summary');
     const inputCustomEmailPoolSearch = document.getElementById('input-custom-email-pool-search');
     const selectCustomEmailPoolFilter = document.getElementById('select-custom-email-pool-filter');
@@ -742,6 +743,7 @@
       inputCustomEmailPoolImport,
       btnCustomEmailPoolImport,
       inputSignupVerificationCodeWaitSeconds,
+      inputManualEmailVerificationEnabled,
       customEmailPoolSummary,
       inputCustomEmailPoolSearch,
       selectCustomEmailPoolFilter,

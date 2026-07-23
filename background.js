@@ -2206,6 +2206,8 @@ function normalizePersistentSettingValue(key, value) {
     case 'autoRunRetryNonFreeTrial':
     case 'oauthFlowTimeoutEnabled':
     case 'autoRunDelayEnabled':
+    case 'manualEmailVerificationEnabled':
+      return Boolean(value);
     case 'step6CookieCleanupEnabled':
     case 'mail2925UseAccountPool':
     case 'autoDeleteUsedIcloudAlias':
