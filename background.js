@@ -26,6 +26,7 @@ importScripts(
   'background/bootstrap/auto-run-session.js',
   'background/bootstrap/auto-run-timer-plan.js',
   'background/bootstrap/auto-run-status.js',
+  'background/verification/manual-email-coordinator.js',
   'background/bootstrap/state-patch-helpers.js',
   'background/bootstrap/content-script-registry.js',
   'background/bootstrap/runtime-listeners.js',

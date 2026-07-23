@@ -1,0 +1,204 @@
+(function attachManualEmailVerificationCoordinator(root) {
+  const CLEAR_STATUS = Object.freeze({
+    active: false,
+    step: 0,
+    tabId: 0,
+    reason: '',
+    startedAt: 0,
+  });
+  const STEP_TERMINAL_STATES = Object.freeze({
+    4: new Set(['profile', 'passkey', 'home', 'already_verified']),
+    6: new Set(['new_password', 'already_verified']),
+  });
+
+  function cloneStatus(status) {
+    return {
+      active: Boolean(status?.active),
+      step: Number(status?.step) || 0,
+      tabId: Number(status?.tabId) || 0,
+      reason: String(status?.reason || ''),
+      startedAt: Number(status?.startedAt) || 0,
+    };
+  }
+
+  function clearStatus() {
+    return { ...CLEAR_STATUS };
+  }
+
+  function normalizePositiveInteger(value) {
+    const numeric = Number(value);
+    return Number.isFinite(numeric) && numeric > 0 ? Math.floor(numeric) : 0;
+  }
+
+  function normalizeStep(value) {
+    const step = normalizePositiveInteger(value);
+    return step === 4 || step === 6 ? step : 0;
+  }
+
+  function normalizePageState(pageState) {
+    if (typeof pageState === 'string') {
+      return pageState.trim();
+    }
+    if (pageState && typeof pageState === 'object') {
+      return String(pageState.state || pageState.pageState || pageState.status || '').trim();
+    }
+    return '';
+  }
+
+  function isTerminalPageState(step, pageState) {
+    const terminalStates = STEP_TERMINAL_STATES[step];
+    return Boolean(terminalStates && terminalStates.has(pageState));
+  }
+
+  function createCancellationError(reason) {
+    const suffix = reason ? `: ${String(reason)}` : '';
+    const error = new Error(`Manual email verification cancelled${suffix}`);
+    error.name = 'ManualEmailVerificationCancelledError';
+    error.code = 'MANUAL_EMAIL_VERIFICATION_CANCELLED';
+    error.isStopError = true;
+    return error;
+  }
+
+  function settleRejected(waiter, error) {
+    if (!waiter) {
+      return;
+    }
+    setTimeout(() => waiter.reject(error), 0);
+  }
+
+  function createManualEmailVerificationCoordinator(context = {}) {
+    const getState = typeof context.getState === 'function' ? context.getState : () => ({});
+    const setState = typeof context.setState === 'function' ? context.setState : async () => {};
+    const broadcast = typeof context.broadcast === 'function' ? context.broadcast : () => {};
+    const resumeAutoRun = typeof context.resumeAutoRun === 'function' ? context.resumeAutoRun : async () => {};
+    const now = typeof context.now === 'function' ? context.now : () => Date.now();
+    let waiter = null;
+    let lastKnownStatus = clearStatus();
+
+    function getPersistedStatusFromSnapshot(snapshot) {
+      return cloneStatus(snapshot?.manualEmailVerification || CLEAR_STATUS);
+    }
+
+    async function readPersistedStatus() {
+      lastKnownStatus = getPersistedStatusFromSnapshot(await getState());
+      return { ...lastKnownStatus };
+    }
+
+    function getManualEmailVerificationStatus() {
+      let snapshot = null;
+      try {
+        snapshot = getState();
+      } catch (_error) {
+        return { ...lastKnownStatus };
+      }
+      if (snapshot && typeof snapshot.then === 'function') {
+        snapshot.then((resolvedSnapshot) => {
+          lastKnownStatus = getPersistedStatusFromSnapshot(resolvedSnapshot);
+        }, () => {});
+      } else if (snapshot) {
+        lastKnownStatus = getPersistedStatusFromSnapshot(snapshot);
+      }
+      return { ...lastKnownStatus };
+    }
+
+    async function persistStatus(status) {
+      const nextStatus = cloneStatus(status);
+      lastKnownStatus = { ...nextStatus };
+      broadcast({ ...nextStatus });
+      await setState({ manualEmailVerification: nextStatus });
+      return nextStatus;
+    }
+
+    async function clearPersistedStatus() {
+      return persistStatus(clearStatus());
+    }
+
+    function waitForManualEmailVerification(options = {}) {
+      if (waiter) {
+        const previousWaiter = waiter;
+        waiter = null;
+        settleRejected(previousWaiter, createCancellationError('replaced by a newer manual email verification wait'));
+      }
+
+      const status = {
+        active: true,
+        step: normalizeStep(options.step),
+        tabId: normalizePositiveInteger(options.tabId),
+        reason: String(options.reason || ''),
+        startedAt: normalizePositiveInteger(now()),
+      };
+
+      const promise = new Promise((resolve, reject) => {
+        waiter = { step: status.step, tabId: status.tabId, resolve, reject };
+      });
+      void persistStatus(status);
+      return promise;
+    }
+
+    async function completeManualEmailVerification(options = {}) {
+      const step = normalizeStep(options.step);
+      const tabId = normalizePositiveInteger(options.tabId);
+      const pageState = normalizePageState(options.pageState);
+      const pendingStatus = await readPersistedStatus();
+
+      if (
+        !pendingStatus.active
+        || pendingStatus.step !== step
+        || pendingStatus.tabId !== tabId
+        || !isTerminalPageState(step, pageState)
+      ) {
+        return false;
+      }
+
+      const activeWaiter = waiter;
+      const hadLiveWaiter = Boolean(activeWaiter && activeWaiter.step === step && activeWaiter.tabId === tabId);
+      if (activeWaiter && !hadLiveWaiter) {
+        return false;
+      }
+
+      waiter = null;
+      await clearPersistedStatus();
+      const completion = { step, tabId, pageState };
+      if (hadLiveWaiter) {
+        activeWaiter.resolve(completion);
+      } else {
+        await resumeAutoRun({
+          reason: 'manual_email_verification_completed',
+          step,
+          tabId,
+          pageState,
+        });
+      }
+      return true;
+    }
+
+    async function cancelManualEmailVerification(reason = '') {
+      const activeWaiter = waiter;
+      waiter = null;
+      await clearPersistedStatus();
+      settleRejected(activeWaiter, createCancellationError(reason));
+      return true;
+    }
+
+    async function restorePendingManualEmailVerification() {
+      const pendingStatus = await readPersistedStatus();
+      if (pendingStatus.active) {
+        broadcast({ ...pendingStatus });
+      }
+      return pendingStatus;
+    }
+
+    return {
+      waitForManualEmailVerification,
+      completeManualEmailVerification,
+      cancelManualEmailVerification,
+      getManualEmailVerificationStatus,
+      restorePendingManualEmailVerification,
+    };
+  }
+
+  root.createManualEmailVerificationCoordinator = createManualEmailVerificationCoordinator;
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = { createManualEmailVerificationCoordinator };
+  }
+})(typeof self !== 'undefined' ? self : globalThis);
