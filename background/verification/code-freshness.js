@@ -8,7 +8,7 @@
   const MAX_VERIFICATION_CODE_AGE_MS = 180000;
   const MAX_VERIFICATION_CODE_FUTURE_SKEW_MS = 60000;
 
-  function parseTimestampMs(value) {
+  function parseReceivedAtMs(value) {
     if (typeof value === 'number') {
       return Number.isFinite(value) && value > 0 ? value : 0;
     }
@@ -26,7 +26,7 @@
     return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
   }
 
-  function normalizeNowMs(value) {
+  function normalizeNow(value) {
     const numeric = Number(value);
     return Number.isFinite(numeric) && numeric > 0 ? numeric : Date.now();
   }
@@ -36,12 +36,12 @@
       return { ok: false, ageMs: null, reason: 'untrusted_timestamp' };
     }
 
-    const timestamp = parseTimestampMs(options?.timestamp);
-    if (!(timestamp > 0)) {
+    const receivedAt = parseReceivedAtMs(options?.receivedAt);
+    if (!(receivedAt > 0)) {
       return { ok: false, ageMs: null, reason: 'missing_timestamp' };
     }
 
-    const ageMs = normalizeNowMs(options?.nowMs) - timestamp;
+    const ageMs = normalizeNow(options?.now) - receivedAt;
     if (ageMs > MAX_VERIFICATION_CODE_AGE_MS) {
       return { ok: false, ageMs, reason: 'stale_timestamp' };
     }
