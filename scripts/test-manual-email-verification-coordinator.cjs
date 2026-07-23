@@ -12,6 +12,27 @@ function loadCoordinatorFactory() {
   return globalThis.createManualEmailVerificationCoordinator;
 }
 
+function createDeferred() {
+  let resolve;
+  let reject;
+  const promise = new Promise((resolvePromise, rejectPromise) => {
+    resolve = resolvePromise;
+    reject = rejectPromise;
+  });
+  return { promise, resolve, reject };
+}
+
+function flushAsync() {
+  return new Promise((resolve) => setImmediate(resolve));
+}
+
+async function rejectsWithin(promise, matcher) {
+  await assert.rejects(Promise.race([
+    promise,
+    new Promise((_, reject) => setTimeout(() => reject(new Error('timed out waiting for rejection')), 50)),
+  ]), matcher);
+}
+
 function createHarness(initialState = {}) {
   const factory = loadCoordinatorFactory();
   const broadcasts = [];
@@ -56,6 +77,7 @@ test('wait persists the exact active manual email verification record and return
     reason: 'manual checkpoint',
   });
 
+  await flushAsync();
   assert.deepEqual(state.manualEmailVerification, {
     active: true,
     step: 4,
@@ -271,4 +293,129 @@ test('all configured terminal states are accepted for their matching steps', asy
     assert.equal(await coordinator.completeManualEmailVerification({ step: 6, tabId: 9, pageState: { state: pageState } }), true);
     assert.deepEqual(await waitPromise, { step: 6, tabId: 9, pageState });
   }
+});
+
+test('wait does not broadcast or expose active status until persistence succeeds', async () => {
+  const factory = loadCoordinatorFactory();
+  const persisted = createDeferred();
+  const broadcasts = [];
+  const state = {
+    manualEmailVerification: { active: false, step: 0, tabId: 0, reason: '', startedAt: 0 },
+  };
+  const coordinator = factory({
+    getState: () => state,
+    setState: async (patch) => {
+      await persisted.promise;
+      Object.assign(state, patch);
+    },
+    broadcast: (payload) => broadcasts.push(payload),
+    resumeAutoRun: async () => {},
+    now: () => 1700000000000,
+  });
+
+  const waitPromise = coordinator.waitForManualEmailVerification({
+    step: 4,
+    tabId: 77,
+    reason: 'deferred storage',
+  });
+
+  assert.deepEqual(coordinator.getManualEmailVerificationStatus(), {
+    active: false,
+    step: 0,
+    tabId: 0,
+    reason: '',
+    startedAt: 0,
+  });
+  assert.equal(broadcasts.length, 0);
+
+  persisted.resolve();
+  await flushAsync();
+
+  assert.deepEqual(state.manualEmailVerification, {
+    active: true,
+    step: 4,
+    tabId: 77,
+    reason: 'deferred storage',
+    startedAt: 1700000000000,
+  });
+  assert.deepEqual(coordinator.getManualEmailVerificationStatus(), state.manualEmailVerification);
+  assert.deepEqual(broadcasts.at(-1), state.manualEmailVerification);
+
+  await coordinator.cancelManualEmailVerification('cleanup');
+  await assert.rejects(waitPromise, /cleanup/);
+});
+
+test('wait persistence rejection rejects the waiter without an unhandled rejection', async () => {
+  const factory = loadCoordinatorFactory();
+  const storageFailure = new Error('manual storage failed');
+  const unhandled = [];
+  const onUnhandled = (reason) => unhandled.push(reason);
+  process.on('unhandledRejection', onUnhandled);
+  const coordinator = factory({
+    getState: () => ({ manualEmailVerification: { active: false, step: 0, tabId: 0, reason: '', startedAt: 0 } }),
+    setState: async () => {
+      throw storageFailure;
+    },
+    broadcast: () => {},
+    resumeAutoRun: async () => {},
+    now: () => 1700000000000,
+  });
+
+  try {
+    const waitPromise = coordinator.waitForManualEmailVerification({ step: 4, tabId: 78, reason: 'fail storage' });
+
+    await rejectsWithin(waitPromise, /manual storage failed/);
+    await flushAsync();
+
+    assert.equal(unhandled.length, 0);
+  } finally {
+    process.removeListener('unhandledRejection', onUnhandled);
+  }
+});
+
+test('overlapping waits cannot let an older deferred write overwrite the newer pending record', async () => {
+  const factory = loadCoordinatorFactory();
+  const firstWrite = createDeferred();
+  const secondWrite = createDeferred();
+  const state = {
+    manualEmailVerification: { active: false, step: 0, tabId: 0, reason: '', startedAt: 0 },
+  };
+  const writes = [];
+  const coordinator = factory({
+    getState: () => state,
+    setState: async (patch) => {
+      writes.push(patch);
+      if (patch.manualEmailVerification.step === 4) {
+        await firstWrite.promise;
+      } else {
+        await secondWrite.promise;
+      }
+      Object.assign(state, patch);
+    },
+    broadcast: () => {},
+    resumeAutoRun: async () => {},
+    now: () => 1700000000000 + writes.length,
+  });
+
+  const firstWait = coordinator.waitForManualEmailVerification({ step: 4, tabId: 90, reason: 'first' });
+  const secondWait = coordinator.waitForManualEmailVerification({ step: 6, tabId: 91, reason: 'second' });
+
+  await assert.rejects(firstWait, /replaced by a newer manual email verification wait/i);
+
+  secondWrite.resolve();
+  await flushAsync();
+
+  firstWrite.resolve();
+  await flushAsync();
+
+  assert.deepEqual(state.manualEmailVerification, {
+    active: true,
+    step: 6,
+    tabId: 91,
+    reason: 'second',
+    startedAt: 1700000000000,
+  });
+
+  await coordinator.cancelManualEmailVerification('cleanup');
+  await assert.rejects(secondWait, /cleanup/);
 });

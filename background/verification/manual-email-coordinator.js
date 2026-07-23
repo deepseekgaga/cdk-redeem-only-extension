@@ -74,6 +74,8 @@
     const now = typeof context.now === 'function' ? context.now : () => Date.now();
     let waiter = null;
     let lastKnownStatus = clearStatus();
+    let persistenceChain = Promise.resolve();
+    let persistenceGeneration = 0;
 
     function getPersistedStatusFromSnapshot(snapshot) {
       return cloneStatus(snapshot?.manualEmailVerification || CLEAR_STATUS);
@@ -101,16 +103,26 @@
       return { ...lastKnownStatus };
     }
 
-    async function persistStatus(status) {
+    function persistStatus(status, generation) {
       const nextStatus = cloneStatus(status);
-      lastKnownStatus = { ...nextStatus };
-      broadcast({ ...nextStatus });
-      await setState({ manualEmailVerification: nextStatus });
-      return nextStatus;
+      const writeTask = persistenceChain.then(async () => {
+        if (generation !== persistenceGeneration) {
+          return null;
+        }
+        await setState({ manualEmailVerification: nextStatus });
+        if (generation !== persistenceGeneration) {
+          return null;
+        }
+        lastKnownStatus = { ...nextStatus };
+        broadcast({ ...nextStatus });
+        return nextStatus;
+      });
+      persistenceChain = writeTask.catch(() => {});
+      return writeTask;
     }
 
-    async function clearPersistedStatus() {
-      return persistStatus(clearStatus());
+    async function clearPersistedStatus(generation) {
+      return persistStatus(clearStatus(), generation);
     }
 
     function waitForManualEmailVerification(options = {}) {
@@ -120,6 +132,8 @@
         settleRejected(previousWaiter, createCancellationError('replaced by a newer manual email verification wait'));
       }
 
+      const generation = persistenceGeneration + 1;
+      persistenceGeneration = generation;
       const status = {
         active: true,
         step: normalizeStep(options.step),
@@ -129,9 +143,15 @@
       };
 
       const promise = new Promise((resolve, reject) => {
-        waiter = { step: status.step, tabId: status.tabId, resolve, reject };
+        waiter = { step: status.step, tabId: status.tabId, generation, resolve, reject };
       });
-      void persistStatus(status);
+      persistStatus(status, generation).catch((error) => {
+        if (waiter && waiter.generation === generation) {
+          const activeWaiter = waiter;
+          waiter = null;
+          activeWaiter.reject(error);
+        }
+      });
       return promise;
     }
 
@@ -157,7 +177,9 @@
       }
 
       waiter = null;
-      await clearPersistedStatus();
+      const generation = persistenceGeneration + 1;
+      persistenceGeneration = generation;
+      await clearPersistedStatus(generation);
       const completion = { step, tabId, pageState };
       if (hadLiveWaiter) {
         activeWaiter.resolve(completion);
@@ -175,7 +197,9 @@
     async function cancelManualEmailVerification(reason = '') {
       const activeWaiter = waiter;
       waiter = null;
-      await clearPersistedStatus();
+      const generation = persistenceGeneration + 1;
+      persistenceGeneration = generation;
+      await clearPersistedStatus(generation);
       settleRejected(activeWaiter, createCancellationError(reason));
       return true;
     }
