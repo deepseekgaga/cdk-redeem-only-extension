@@ -342,6 +342,13 @@
           title="第 4 步注册验证码和第 6 步设置 GPT 密码验证码每次读取前等待多少秒；接口刷新慢可以改大，0 表示不等待" />
         <span class="setting-caption">注册/设置密码取码前等待秒数，默认 10；接口刷新慢可改大</span>
       </div>
+      <div class="data-row data-check-row" id="row-manual-email-verification-enabled">
+        <span class="data-label">人工接码</span>
+        <label class="option-toggle" for="input-manual-email-verification-enabled">
+          <input type="checkbox" id="input-manual-email-verification-enabled" />
+          <span>人工接码</span>
+        </label>
+      </div>
       <div class="data-row" id="row-upi-credential-membership-totp-api-base-url" style="display:none;">
         <span class="data-label">TOTP 兜底 API</span>
         <input type="url" id="input-upi-credential-membership-totp-api-base-url" class="data-input"
@@ -515,12 +522,6 @@
               <span class="setting-caption">第4/6步取码等待</span>
               <input type="number" id="input-signup-verification-code-wait-seconds"
                 class="data-input auto-delay-input" value="10" min="0" max="300" step="1" />
-            </label>
-          </div>
-          <div class="data-inline">
-            <label class="option-toggle" for="input-manual-email-verification-enabled">
-              <input type="checkbox" id="input-manual-email-verification-enabled" />
-              <span>人工接码</span>
             </label>
           </div>
           <div class="icloud-card">

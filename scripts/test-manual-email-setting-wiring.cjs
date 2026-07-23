@@ -9,19 +9,28 @@ const domBindingsSource = fs.readFileSync(path.join(rootDir, 'sidepanel/dom-bind
 const controllerSource = fs.readFileSync(path.join(rootDir, 'sidepanel/sidepanel-app-controller.js'), 'utf8');
 const manualEmailLabel = '\u4eba\u5de5\u63a5\u7801';
 
-test('manual email toggle appears immediately after the Step4/6 code wait setting', () => {
-  const waitInputIndex = html.indexOf('id="input-signup-verification-code-wait-seconds"');
-  const toggleLabelIndex = html.indexOf(manualEmailLabel, waitInputIndex);
-  const listStartIndex = html.indexOf('<div class="icloud-card">', waitInputIndex);
+test('manual email toggle appears immediately after the global Step4/6 code wait setting', () => {
+  const toggleMatches = [...html.matchAll(/id="input-manual-email-verification-enabled"/g)];
+  assert.equal(toggleMatches.length, 1);
 
-  assert.notEqual(waitInputIndex, -1);
-  assert.notEqual(toggleLabelIndex, -1);
-  assert.ok(toggleLabelIndex < listStartIndex);
+  const waitRowIndex = html.indexOf('id="row-set-gpt-password-verification-wait-seconds"');
+  const waitRowEnd = html.indexOf('</div>', waitRowIndex);
+  const nextRowStart = html.indexOf('<div', waitRowEnd + '</div>'.length);
+  const nextRowEnd = html.indexOf('</div>', nextRowStart);
+  const customPoolRowIndex = html.indexOf('id="row-custom-email-pool"');
+  const tempEmailRowIndex = html.indexOf('id="row-temp-email-base-url"', customPoolRowIndex);
+  const customPoolSection = html.slice(customPoolRowIndex, tempEmailRowIndex);
 
-  const rowSnippet = html.slice(waitInputIndex, listStartIndex);
+  assert.notEqual(waitRowIndex, -1);
+  assert.notEqual(nextRowStart, -1);
+  assert.notEqual(customPoolRowIndex, -1);
+  assert.notEqual(tempEmailRowIndex, -1);
+
+  const rowSnippet = html.slice(nextRowStart, nextRowEnd);
   assert.match(rowSnippet, /id="input-manual-email-verification-enabled"/);
   assert.match(rowSnippet, /type="checkbox"/);
   assert.ok(rowSnippet.includes(manualEmailLabel));
+  assert.doesNotMatch(customPoolSection, /id="input-manual-email-verification-enabled"/);
 });
 
 test('DOM bindings expose the manual email verification input', () => {
