@@ -26,6 +26,7 @@ importScripts(
   'background/bootstrap/auto-run-session.js',
   'background/bootstrap/auto-run-timer-plan.js',
   'background/bootstrap/auto-run-status.js',
+  'background/verification/manual-email-status-broadcaster.js',
   'background/verification/manual-email-coordinator.js',
   'background/bootstrap/state-patch-helpers.js',
   'background/bootstrap/content-script-registry.js',
@@ -2767,6 +2768,13 @@ function broadcastDataUpdate(payload) {
     type: 'DATA_UPDATED',
     payload,
   }).catch(() => { });
+}
+
+const manualEmailVerificationStatusBroadcaster = self.MultiPageManualEmailVerificationStatusBroadcaster
+  .createManualEmailVerificationStatusBroadcaster({ chromeApi: chrome });
+
+function broadcastManualEmailVerificationStatus(status = {}) {
+  manualEmailVerificationStatusBroadcaster.broadcastStatus(status);
 }
 
 function broadcastIcloudAliasesChanged(payload = {}) {
@@ -8466,6 +8474,9 @@ async function setNodeStatus(nodeId, status) {
 }
 
 function isStopError(error) {
+  if (error?.isStopError || error?.code === 'MANUAL_EMAIL_VERIFICATION_CANCELLED') {
+    return true;
+  }
   const message = typeof error === 'string' ? error : error?.message;
   return message === STOP_ERROR_MESSAGE;
 }
@@ -10796,6 +10807,8 @@ async function requestStop(options = {}) {
   abortActiveIcloudRequests();
   cleanupStep8NavigationListeners();
   rejectPendingStep8(new Error(STOP_ERROR_MESSAGE));
+  manualEmailVerificationStatusBroadcaster.primePendingStatus(state.manualEmailVerification);
+  await manualEmailVerificationCoordinator?.cancelManualEmailVerification?.(STOP_ERROR_MESSAGE);
 
   await addLog(logMessage, 'warn');
   await broadcastStopToContentScripts();
@@ -12333,6 +12346,63 @@ const contentScriptRegistry = self.MultiPageBackgroundContentScriptRegistry.crea
 const SIGNUP_ENTRY_URL = contentScriptRegistry.getSignupEntryUrl();
 const SIGNUP_AUTH_ENTRY_URL = contentScriptRegistry.getSignupAuthEntryUrl();
 const SIGNUP_PAGE_INJECT_FILES = contentScriptRegistry.getSignupPageInjectFiles();
+
+async function resumeAutoRunAfterManualEmailVerificationRestart(details = {}) {
+  const manualNodeByStep = {
+    4: 'fetch-signup-code',
+    6: 'set-gpt-password',
+  };
+  const manualNodeId = manualNodeByStep[Number(details?.step) || 0] || '';
+  let state = await getState();
+  if (manualNodeId) {
+    const nodeStatuses = state?.nodeStatuses || {};
+    if (String(nodeStatuses?.[manualNodeId]) === 'running') {
+      await setNodeStatus(manualNodeId, 'pending');
+      state = await getState();
+    }
+  }
+  if (state?.autoRunning && !isAutoRunPausedState(state)) {
+    await broadcastAutoRunStatus('waiting_email', {
+      currentRun: state.autoRunCurrentRun || autoRunCurrentRun,
+      totalRuns: state.autoRunTotalRuns || autoRunTotalRuns,
+      attemptRun: state.autoRunAttemptRun || autoRunAttemptRun,
+      sessionId: state.autoRunSessionId || getCurrentAutoRunSessionId(),
+    });
+  }
+  return resumeAutoRun();
+}
+
+async function waitForManualEmailVerification(options = {}) {
+  const waitState = await getState();
+  const shouldParkAutoRun = Boolean(autoRunActive || waitState?.autoRunning)
+    && ['running', 'waiting_step', 'retrying'].includes(String(waitState?.autoRunPhase || '').trim().toLowerCase());
+  const waitPromise = manualEmailVerificationCoordinator.waitForManualEmailVerification(options);
+
+  if (shouldParkAutoRun) {
+    await broadcastAutoRunStatus('waiting_email', {
+      currentRun: waitState.autoRunCurrentRun || autoRunCurrentRun,
+      totalRuns: waitState.autoRunTotalRuns || autoRunTotalRuns,
+      attemptRun: waitState.autoRunAttemptRun || autoRunAttemptRun,
+      sessionId: waitState.autoRunSessionId || getCurrentAutoRunSessionId(),
+    });
+  }
+
+  const result = await waitPromise;
+  if (shouldParkAutoRun && !stopRequested && autoRunActive) {
+    await broadcastAutoRunStatus('running', {
+      currentRun: waitState.autoRunCurrentRun || autoRunCurrentRun,
+      totalRuns: waitState.autoRunTotalRuns || autoRunTotalRuns,
+      attemptRun: waitState.autoRunAttemptRun || autoRunAttemptRun,
+      sessionId: waitState.autoRunSessionId || getCurrentAutoRunSessionId(),
+    });
+  }
+  return result;
+}
+
+async function restoreManualEmailVerificationOnStartup() {
+  await manualEmailVerificationCoordinator.restorePendingManualEmailVerification();
+}
+
 async function ensureIcloudMailSessionForVerification(options = {}) {
   const flowState = options?.state || await getState().catch(() => ({}));
   const hostPreference = getConfiguredIcloudHostPreference(flowState)
@@ -12345,6 +12415,12 @@ async function ensureIcloudMailSessionForVerification(options = {}) {
 
 let upiCredentialMembershipChecker = null;
 let messageRouter = null;
+const manualEmailVerificationCoordinator = self.createManualEmailVerificationCoordinator({
+  getState,
+  setState,
+  broadcast: broadcastManualEmailVerificationStatus,
+  resumeAutoRun: resumeAutoRunAfterManualEmailVerificationRestart,
+});
 const signupExecutorRegistry = self.MultiPageBackgroundSignupExecutorRegistry.createSignupExecutorRegistry({
   root: self,
   chrome,
@@ -12465,6 +12541,7 @@ const signupExecutorRegistry = self.MultiPageBackgroundSignupExecutorRegistry.cr
   throwIfStopped,
   upsertTrialEligibleFreeCredential: (...args) => upiCredentialMembershipChecker?.upsertTrialEligibleFreeCredential?.(...args),
   upsertUpiAccountCredentialBackup,
+  waitForManualEmailVerification: (...args) => waitForManualEmailVerification(...args),
   waitForTabCompleteUntilStopped,
   waitForTabStableComplete,
   waitForTabUrlFamily,
@@ -12813,6 +12890,8 @@ messageRouter = self.MultiPageBackgroundMessageRouter?.createMessageRouter({
   normalizeMail2925Accounts,
   normalizeRunCount,
   AUTO_RUN_TIMER_KIND_SCHEDULED_START,
+  STOP_ERROR_MESSAGE,
+  manualEmailVerificationCoordinator: manualEmailVerificationCoordinator,
   notifyNodeComplete,
   notifyNodeError,
   pauseRemovedPaymentWorkerJob: null,
@@ -15077,6 +15156,9 @@ const runtimeListenerRegistrar = self.MultiPageBackgroundRuntimeListeners.create
 });
 runtimeListenerRegistrar.registerRuntimeListeners();
 
+restoreManualEmailVerificationOnStartup().catch((err) => {
+  handleBackgroundStartupError('restore manual email verification status', err);
+});
 restoreAutoRunTimerIfNeeded().catch((err) => {
   handleBackgroundStartupError('restore auto run timer', err);
 });

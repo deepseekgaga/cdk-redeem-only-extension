@@ -92,7 +92,12 @@
       upsertMail2925Account,
       verifyHotmailAccount,
       verifyUpiCredentialMembershipPlus,
+      manualEmailVerificationCoordinator,
     } = context;
+
+    function getInactiveManualEmailVerificationStatus() {
+      return { active: false, step: 0, tabId: 0, reason: '', startedAt: 0 };
+    }
 
     async function handleMessage(rawMessage, sender) {
       const message = await normalizeNodeProtocolMessage(rawMessage);
@@ -111,6 +116,29 @@
             await addLog(`内容脚本已就绪：${getSourceLabel(message.source)}（标签页 ${tabId}）`);
           }
           return { ok: true };
+        }
+
+        case 'GET_MANUAL_EMAIL_VERIFICATION_STATUS': {
+          const status = manualEmailVerificationCoordinator?.getManualEmailVerificationStatus?.()
+            || getInactiveManualEmailVerificationStatus();
+          const senderTabId = Number(sender?.tab?.id) || 0;
+          if (senderTabId && status.active && Number(status.tabId) !== senderTabId) {
+            return getInactiveManualEmailVerificationStatus();
+          }
+          return status;
+        }
+
+        case 'MANUAL_EMAIL_VERIFICATION_COMPLETE': {
+          const senderTabId = Number(sender?.tab?.id) || 0;
+          if (!senderTabId || typeof manualEmailVerificationCoordinator?.completeManualEmailVerification !== 'function') {
+            return { ok: true, accepted: false };
+          }
+          const accepted = await manualEmailVerificationCoordinator.completeManualEmailVerification({
+            step: message.step,
+            tabId: senderTabId,
+            pageState: message.pageState,
+          });
+          return { ok: true, accepted: Boolean(accepted) };
         }
 
         case 'LOG': {
