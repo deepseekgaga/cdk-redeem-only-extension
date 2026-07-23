@@ -99,6 +99,9 @@
       MOEMAIL_PROVIDER = 'moemail',
       YYDSMAIL_PROVIDER = 'yydsmail',
       OUTLOOK_EMAIL_PLUS_PROVIDER = 'outlook-email-plus',
+      validateVerificationCodeFreshness = null,
+      waitForManualEmailVerification = null,
+      isStopError = () => false,
       reuseOrCreateTab = null,
       sendToContentScriptResilient = null,
       setPasswordState = null,
@@ -130,6 +133,16 @@
       return {
         ...(latestState || {}),
         ...(state || {}),
+      };
+    }
+
+    async function getLatestRuntimeState(state = {}) {
+      const latestState = typeof getState === 'function'
+        ? await getState().catch(() => ({}))
+        : {};
+      return {
+        ...(state || {}),
+        ...(latestState || {}),
       };
     }
 
@@ -1103,6 +1116,40 @@
       return result;
     }
 
+    function validatePasswordSetupCodeResult(codeResult = {}, mail = {}) {
+      if (typeof validateVerificationCodeFreshness !== 'function') {
+        return { ok: true, ageMs: null, reason: '' };
+      }
+      return validateVerificationCodeFreshness({
+        receivedAt: codeResult.emailTimestamp,
+        timestampTrusted: mail?.provider === ICLOUD_API_PROVIDER
+          ? false
+          : codeResult.timestampTrusted !== false,
+        now: Date.now(),
+      });
+    }
+
+    async function waitForManualStep6Verification(tabId, visibleStep = 6, reason = 'manual') {
+      if (typeof waitForManualEmailVerification !== 'function') {
+        throw new Error('Step 6 manual email verification coordinator is not available.');
+      }
+      await addStepLog(visibleStep, 'Step 6: automatic mailbox verification is unavailable; waiting for manual email verification on the page.', 'warn');
+      const manualResult = await waitForManualEmailVerification({
+        step: 6,
+        tabId,
+        reason,
+      });
+      const pageState = normalizeString(manualResult?.pageState).toLowerCase();
+      if (pageState === 'already_verified') {
+        const nextTabId = await openPasswordSetupNewPasswordPage(tabId, visibleStep);
+        return { pageState, tabId: nextTabId };
+      }
+      if (pageState !== 'new_password') {
+        throw new Error(`Step ${visibleStep}: manual email verification ended on unexpected page state: ${pageState || 'unknown'}.`);
+      }
+      return { pageState, tabId };
+    }
+
     async function requestPasswordSetupCodeResend(tabId, visibleStep = 6, reason = '') {
       const reasonSuffix = reason ? `（${reason}）` : '';
       await addStepLog(visibleStep, `设置 GPT 密码：正在请求重新发送邮箱验证码${reasonSuffix}。`, 'warn');
@@ -1215,7 +1262,7 @@
       }, visibleStep);
 
       const startedAt = Date.now();
-      const runtimeState = {
+      let runtimeState = {
         ...(await getMergedState(initialState)),
         email,
         accountIdentifierType: 'email',
@@ -1257,7 +1304,19 @@
         authTabId = await openPasswordSetupNewPasswordPage(authTabId, visibleStep);
         prepareResult = await sendSetPasswordPageMessage('PREPARE_SET_GPT_PASSWORD', {}, visibleStep, 30000);
       }
+      runtimeState = {
+        ...(await getLatestRuntimeState(runtimeState)),
+        email,
+        accountIdentifierType: 'email',
+        accountIdentifier: email,
+        step8VerificationTargetEmail: email,
+        password,
+      };
       if (!prepareResult?.alreadyOnNewPasswordPage) {
+        if (runtimeState.manualEmailVerificationEnabled === true) {
+          const manualResult = await waitForManualStep6Verification(authTabId, visibleStep, 'manual');
+          authTabId = manualResult.tabId || authTabId;
+        } else {
         const mail = typeof getMailConfig === 'function' ? getMailConfig(runtimeState) : null;
         if (mail?.error) {
           throw new Error(mail.error);
@@ -1303,8 +1362,22 @@
               resendIntervalMs: getPasswordSetupResendIntervalMs(mail || {}),
             });
           } catch (error) {
-            if (!isRetryablePasswordSetupCodeFetchError(error) || attempt >= maxAttempts) {
+            if (isStopError(error)) {
               throw error;
+            }
+            if (!isRetryablePasswordSetupCodeFetchError(error)) {
+              throw error;
+            }
+            if (attempt >= maxAttempts) {
+              const manualResult = await waitForManualStep6Verification(authTabId, visibleStep, 'automatic_failed');
+              authTabId = manualResult.tabId || authTabId;
+              codeStageComplete = true;
+              acceptedCodeResult = {
+                code: '',
+                emailTimestamp: Date.now(),
+                codeStageComplete: true,
+              };
+              break;
             }
             if (
               resendCount < PASSWORD_SETUP_CODE_RESEND_LIMIT
@@ -1351,7 +1424,24 @@
             continue;
           }
 
-          await addStepLog(visibleStep, `已获取设置 GPT 密码验证码：${codeResult.code}，正在提交（${attempt}/${maxAttempts}）...`, 'info');
+          const freshness = validatePasswordSetupCodeResult(codeResult, mail);
+          if (!freshness?.ok) {
+            const manualResult = await waitForManualStep6Verification(
+              authTabId,
+              visibleStep,
+              freshness?.reason || 'automatic_failed'
+            );
+            authTabId = manualResult.tabId || authTabId;
+            codeStageComplete = true;
+            acceptedCodeResult = {
+              code: '',
+              emailTimestamp: codeResult.emailTimestamp || Date.now(),
+              codeStageComplete: true,
+            };
+            break;
+          }
+
+          await addStepLog(visibleStep, `Step ${visibleStep}: fetched a GPT password verification code and is submitting it (${attempt}/${maxAttempts}).`, 'info');
           let submitResult = null;
           try {
             submitResult = await sendSetPasswordPageMessage('SUBMIT_SET_GPT_PASSWORD_CODE', {
@@ -1409,7 +1499,15 @@
               }
               continue;
             }
-            throw new Error(`步骤 ${visibleStep}：设置 GPT 密码验证码连续被拒绝：${lastRejectedText}`);
+            const manualResult = await waitForManualStep6Verification(authTabId, visibleStep, 'automatic_failed');
+            authTabId = manualResult.tabId || authTabId;
+            codeStageComplete = true;
+            acceptedCodeResult = {
+              code: '',
+              emailTimestamp: Date.now(),
+              codeStageComplete: true,
+            };
+            break;
           }
           if (submitResult.unexpectedUrl) {
             throw new Error(`步骤 ${visibleStep}：验证码提交后没有进入设置新密码页。URL: ${submitResult.url || ''}`);
@@ -1429,6 +1527,7 @@
             lastEmailTimestamp: acceptedCodeResult.emailTimestamp || Date.now(),
             [stateKey]: acceptedCodeResult.code,
           });
+        }
         }
       }
 
