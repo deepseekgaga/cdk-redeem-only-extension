@@ -23,6 +23,7 @@
       ICLOUD_API_PROVIDER = 'icloud-api',
       isStopError = () => false,
       isTabAlive,
+      isVerificationMailPollingError = () => false,
       LUCKMAIL_PROVIDER,
       CLOUDFLARE_TEMP_EMAIL_PROVIDER,
       CLOUD_MAIL_PROVIDER = 'cloudmail',
@@ -585,7 +586,10 @@
         if (isStopError(error)) {
           throw error;
         }
-        return waitForManualStep4Verification(signupTabId, 'automatic_failed');
+        if (isVerificationMailPollingError(error)) {
+          return waitForManualStep4Verification(signupTabId, 'automatic_failed');
+        }
+        throw error;
       }
       if (verificationResult?.manualFallbackRequired) {
         return waitForManualStep4Verification(signupTabId, verificationResult.reason || 'automatic_failed');

@@ -176,6 +176,7 @@
         ICLOUD_API_PROVIDER: deps.ICLOUD_API_PROVIDER,
         isStopError: deps.isStopError,
         isTabAlive: deps.isTabAlive,
+        isVerificationMailPollingError: deps.isVerificationMailPollingError,
         LUCKMAIL_PROVIDER: deps.LUCKMAIL_PROVIDER,
         CLOUDFLARE_TEMP_EMAIL_PROVIDER: deps.CLOUDFLARE_TEMP_EMAIL_PROVIDER,
         CLOUD_MAIL_PROVIDER: deps.CLOUD_MAIL_PROVIDER,

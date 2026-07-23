@@ -137,6 +137,7 @@ function createStep4Harness(options = {}) {
     getTabId: async () => 44,
     HOTMAIL_PROVIDER: 'hotmail',
     ICLOUD_API_PROVIDER: 'icloud-api',
+    isVerificationMailPollingError: options.isVerificationMailPollingError || (() => false),
     isStopError: (error) => error?.code === 'STOP',
     isTabAlive: async () => false,
     LUCKMAIL_PROVIDER: 'luckmail',
@@ -148,6 +149,7 @@ function createStep4Harness(options = {}) {
     resolveVerificationStep: async (...args) => {
       calls.standard.push(args);
       if (options.standardError === 'stop') throw stopError;
+      if (options.standardError instanceof Error) throw options.standardError;
       if (options.standardError) throw new Error(options.standardError);
       return options.standardResult || {};
     },
@@ -258,7 +260,10 @@ test('stale, missing, untrusted, future, and iCloud timestamps require manual fa
 });
 
 test('automatic provider failure after prepare enters manual wait, but stop rethrows', async () => {
-  const terminal = createStep4Harness({ standardError: 'mailbox exhausted' });
+  const terminal = createStep4Harness({
+    standardError: 'mailbox exhausted',
+    isVerificationMailPollingError: () => true,
+  });
   await terminal.executor.executeStep4({});
   assert.deepEqual(terminal.calls.manualWaits, [{ step: 4, tabId: 44, reason: 'automatic_failed' }]);
   assert.equal(terminal.calls.completed[0].payload.manualEmailVerification, true);
@@ -266,6 +271,19 @@ test('automatic provider failure after prepare enters manual wait, but stop reth
   const stopped = createStep4Harness({ standardError: 'stop' });
   await assert.rejects(() => stopped.executor.executeStep4({}), /stopped/);
   assert.equal(stopped.calls.manualWaits.length, 0);
+});
+
+test('non-mail automatic step 4 error rethrows without manual fallback', async () => {
+  const configError = new TypeError('mail config shape is invalid');
+  const broken = createStep4Harness({
+    standardError: configError,
+    isVerificationMailPollingError: () => false,
+  });
+
+  await assert.rejects(() => broken.executor.executeStep4({}), /mail config shape is invalid/);
+
+  assert.equal(broken.calls.manualWaits.length, 0);
+  assert.equal(broken.calls.completed.length, 0);
 });
 
 test('manual fallback wait stop is not recaught as automatic failure', async () => {
@@ -309,6 +327,7 @@ test('signup registry passes manual verification and freshness deps into step 4'
     root,
     getState,
     isStopError: () => false,
+    isVerificationMailPollingError: () => false,
     validateVerificationCodeFreshness,
     waitForManualEmailVerification,
   });
@@ -317,4 +336,5 @@ test('signup registry passes manual verification and freshness deps into step 4'
   assert.equal(step4Deps.waitForManualEmailVerification, waitForManualEmailVerification);
   assert.equal(step4Deps.validateVerificationCodeFreshness, validateVerificationCodeFreshness);
   assert.equal(typeof step4Deps.isStopError, 'function');
+  assert.equal(typeof step4Deps.isVerificationMailPollingError, 'function');
 });
