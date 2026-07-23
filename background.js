@@ -74,6 +74,7 @@ importScripts(
   'background/verification/assurivo-time.js',
   'background/verification/verification-keywords.js',
   'background/verification/code-extractor.js',
+  'background/verification/code-freshness.js',
   'background/verification/assurivo-feed-client.js',
   'background/verification/resend-controller.js',
   'background/verification-flow.js',
