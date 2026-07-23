@@ -95,6 +95,7 @@
     let observer = null;
     let started = false;
     let completedPendingKey = '';
+    let inFlightCompletionKey = '';
 
     function getPendingKey(status) {
       return [
@@ -127,16 +128,63 @@
     function clearPending() {
       pendingStatus = null;
       completedPendingKey = '';
+      inFlightCompletionKey = '';
       removeBanner();
       stopMonitoring();
     }
 
-    function sendCompletion(step, pageState) {
-      if (!runtime?.sendMessage) return;
-      runtime.sendMessage({
+    function sendRuntimeMessage(message) {
+      return new Promise((resolve, reject) => {
+        if (!runtime?.sendMessage) {
+          reject(new Error('runtime.sendMessage is unavailable'));
+          return;
+        }
+        let settled = false;
+        const settle = (handler, value) => {
+          if (settled) return;
+          settled = true;
+          handler(value);
+        };
+        try {
+          const maybePromise = runtime.sendMessage(message, (response) => {
+            settle(resolve, response);
+          });
+          if (maybePromise && typeof maybePromise.then === 'function') {
+            maybePromise.then(
+              (response) => settle(resolve, response),
+              (error) => settle(reject, error),
+            );
+          }
+        } catch (error) {
+          settle(reject, error);
+        }
+      });
+    }
+
+    function isAcceptedCompletionResponse(response) {
+      if (response === true) return true;
+      if (!response || typeof response !== 'object') return false;
+      if (response.error || response.ok === false || response.accepted === false) return false;
+      return response.ok === true || response.accepted === true;
+    }
+
+    function sendCompletion(step, pageState, pendingKey) {
+      inFlightCompletionKey = pendingKey;
+      sendRuntimeMessage({
         type: COMPLETE_MESSAGE_TYPE,
         step,
         pageState,
+      }).then((response) => {
+        if (!isAcceptedCompletionResponse(response)) return;
+        if (getPendingKey(pendingStatus) === pendingKey) {
+          completedPendingKey = pendingKey;
+        }
+      }).catch(() => {
+        // The monitor retries on the next DOM/interval check while the pending record remains active.
+      }).finally(() => {
+        if (inFlightCompletionKey === pendingKey) {
+          inFlightCompletionKey = '';
+        }
       });
     }
 
@@ -159,10 +207,10 @@
       if (!pendingStatus?.active || !step) return;
       const pendingKey = getPendingKey(pendingStatus);
       if (completedPendingKey === pendingKey) return;
+      if (inFlightCompletionKey === pendingKey) return;
       const pageState = readMappedPageState(step);
       if (!pageState) return;
-      completedPendingKey = pendingKey;
-      sendCompletion(step, pageState);
+      sendCompletion(step, pageState, pendingKey);
     }
 
     function startMonitoring() {
@@ -238,6 +286,9 @@
 
     function stop() {
       clearPending();
+      if (started && runtime?.onMessage?.removeListener) {
+        runtime.onMessage.removeListener(handleMessage);
+      }
       started = false;
     }
 

@@ -94,16 +94,36 @@ function findManualBanner(document) {
 function createRuntime() {
   const sent = [];
   const listeners = [];
+  const completionResponses = [];
   return {
     sent,
+    listeners,
+    completionResponses,
     onMessage: {
       addListener(listener) {
         listeners.push(listener);
       },
+      removeListener(listener) {
+        const index = listeners.indexOf(listener);
+        if (index >= 0) listeners.splice(index, 1);
+      },
     },
     sendMessage(message, callback) {
       sent.push(message);
+      if (message?.type === 'MANUAL_EMAIL_VERIFICATION_COMPLETE') {
+        const next = completionResponses.length ? completionResponses.shift() : { mode: 'promise', response: { ok: true } };
+        if (next.mode === 'reject') {
+          return Promise.reject(next.error || new Error('completion rejected'));
+        }
+        const response = next.response;
+        if (next.mode === 'callback') {
+          if (typeof callback === 'function') callback(response);
+          return undefined;
+        }
+        return Promise.resolve(response);
+      }
       if (typeof callback === 'function') callback({ active: false });
+      return undefined;
     },
     emit(message) {
       for (const listener of listeners) {
@@ -111,6 +131,12 @@ function createRuntime() {
       }
     },
   };
+}
+
+async function flushPromises() {
+  await Promise.resolve();
+  await Promise.resolve();
+  await new Promise((resolve) => setImmediate(resolve));
 }
 
 function createController(options = {}) {
@@ -260,6 +286,59 @@ test('Step 4 terminal page transitions send one completion with mapped pageState
     assert.equal(Object.hasOwn(completions[0], 'code'), false);
     assert.equal(Object.hasOwn(completions[0], 'tabId'), false);
   }
+});
+
+test('completion retries after rejected or unsuccessful acknowledgement', async () => {
+  const cases = [
+    { mode: 'reject', error: new Error('runtime closed') },
+    { mode: 'promise', response: { ok: false } },
+    { mode: 'promise', response: { error: 'not accepted' } },
+  ];
+
+  for (const failedResponse of cases) {
+    const fixture = createController();
+    fixture.runtime.completionResponses.push(failedResponse, { mode: 'promise', response: { ok: true } });
+    startPending(fixture);
+    fixture.setSignupState({ verificationVisible: false, invalidCode: false, successState: 'step5' });
+
+    fixture.tick();
+    await flushPromises();
+    fixture.tick();
+    await flushPromises();
+
+    const completions = fixture.runtime.sent.filter((message) => message.type === 'MANUAL_EMAIL_VERIFICATION_COMPLETE');
+    assert.equal(completions.length, 2, failedResponse.mode);
+  }
+});
+
+test('accepted completion acknowledgement prevents duplicate sends', async () => {
+  const fixture = createController();
+  fixture.runtime.completionResponses.push({ mode: 'promise', response: { ok: true } });
+  startPending(fixture);
+  fixture.setSignupState({ verificationVisible: false, invalidCode: false, successState: 'step5' });
+
+  fixture.tick();
+  await flushPromises();
+  fixture.tick();
+  await flushPromises();
+
+  const completions = fixture.runtime.sent.filter((message) => message.type === 'MANUAL_EMAIL_VERIFICATION_COMPLETE');
+  assert.equal(completions.length, 1);
+});
+
+test('stop removes the runtime listener and start re-adds exactly one listener', () => {
+  const fixture = createController();
+
+  fixture.controller.start();
+  assert.equal(fixture.runtime.listeners.length, 1);
+  fixture.controller.start();
+  assert.equal(fixture.runtime.listeners.length, 1);
+
+  fixture.controller.stop();
+  assert.equal(fixture.runtime.listeners.length, 0);
+
+  fixture.controller.start();
+  assert.equal(fixture.runtime.listeners.length, 1);
 });
 
 test('Step 6 terminal page transitions send mapped completion states', () => {
