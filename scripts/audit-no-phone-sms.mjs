@@ -153,6 +153,28 @@ const PHONE_SMS_PATTERNS = [
   { label: 'removed bind email state', pattern: /\b(?:boundEmail|bindEmailSubmitted)\b/ },
 ];
 
+const MANUAL_EMAIL_VERIFICATION_LABEL = '\u4eba\u5de5\u63a5\u7801';
+const MANUAL_EMAIL_VERIFICATION_LABEL_LINES = new Set([
+  `<span class="data-label">${MANUAL_EMAIL_VERIFICATION_LABEL}</span>`,
+  `<span>${MANUAL_EMAIL_VERIFICATION_LABEL}</span>`,
+]);
+
+function isAllowedManualEmailVerificationLabel(relativePath, lines, index, label, line) {
+  if (relativePath !== 'sidepanel/sidepanel.html' || label !== 'runtime phone or SMS Chinese text') {
+    return false;
+  }
+  if (!MANUAL_EMAIL_VERIFICATION_LABEL_LINES.has(line.trim())) {
+    return false;
+  }
+
+  const rowStart = Math.max(0, index - 4);
+  const rowEnd = Math.min(lines.length, index + 5);
+  const rowText = lines.slice(rowStart, rowEnd).join('\n');
+  return rowText.includes('id="row-manual-email-verification-enabled"')
+    && rowText.includes('id="input-manual-email-verification-enabled"')
+    && rowText.includes('type="checkbox"');
+}
+
 const matches = [];
 const removedContentScriptPath = path.join(ROOT_DIR, REMOVED_CONTENT_SCRIPT);
 if (fs.existsSync(removedContentScriptPath)) {
@@ -174,6 +196,9 @@ for (const relativePath of TARGET_FILES) {
   lines.forEach((line, index) => {
     for (const { label, pattern } of PHONE_SMS_PATTERNS) {
       if (pattern.test(line)) {
+        if (isAllowedManualEmailVerificationLabel(relativePath, lines, index, label, line)) {
+          continue;
+        }
         matches.push({
           file: relativePath,
           line: index + 1,
