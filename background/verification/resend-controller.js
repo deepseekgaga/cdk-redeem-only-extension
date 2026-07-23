@@ -1515,16 +1515,40 @@
           return result || {};
         }
 
+        function getFunctionOption(options, key) {
+          return typeof options?.[key] === 'function' ? options[key] : null;
+        }
+
+        async function resolveFetchedCodeManualFallback(validateFetchedCodeResult, result, context) {
+          if (!validateFetchedCodeResult) return null;
+          const validation = await validateFetchedCodeResult(result, context);
+          return validation?.ok === false
+            ? {
+              handled: true,
+              manualFallbackRequired: true,
+              reason: validation.reason || 'invalid_timestamp',
+              emailTimestamp: result.emailTimestamp,
+            }
+            : null;
+        }
+        async function completeVerificationCodeNode(step, completionStep, stateKey, result, submitResult, options = {}) {
+          await setState({ lastEmailTimestamp: result.emailTimestamp, [stateKey]: result.code });
+          const completionNodeId = await getNodeIdForStep(completionStep);
+          if (!completionNodeId) throw new Error(`步骤 ${completionStep} 未映射到验证码节点。`);
+          await completeNodeFromBackground(completionNodeId, {
+            emailTimestamp: result.emailTimestamp, code: result.code,
+            ...(step === 4 && (submitResult?.passwordSubmittedAfterVerification || options.passwordSubmittedAfterVerification) ? { passwordSubmittedAfterVerification: true } : {}),
+            ...(step === 4 && submitResult?.skipProfileStep ? { skipProfileStep: true } : {}),
+            ...(step === 4 && submitResult?.skipProfileStepReason ? { skipProfileStepReason: submitResult.skipProfileStepReason } : {}),
+          });
+        }
+
         async function resolveCustomEmailVerificationStep(step, state = {}, options = {}) {
           const completionStep = getCompletionStep(step, options);
           activeVerificationLogStep = completionStep;
           const stateKey = getVerificationCodeStateKey(step);
-          const beforeFetchAttempt = typeof options.beforeFetchAttempt === 'function'
-            ? options.beforeFetchAttempt
-            : null;
-          const validateFetchedCodeResult = typeof options.validateFetchedCodeResult === 'function'
-            ? options.validateFetchedCodeResult
-            : null;
+          const beforeFetchAttempt = getFunctionOption(options, 'beforeFetchAttempt');
+          const validateFetchedCodeResult = getFunctionOption(options, 'validateFetchedCodeResult');
           const rejectedCodes = new Set(
             [
               state?.[stateKey],
@@ -1649,22 +1673,10 @@
               };
             }
 
-            if (validateFetchedCodeResult) {
-              const validation = await validateFetchedCodeResult(result, {
-                step,
-                completionStep,
-                attempt,
-                provider: 'custom',
-              });
-              if (validation?.ok === false) {
-                return {
-                  handled: true,
-                  manualFallbackRequired: true,
-                  reason: validation.reason || 'invalid_timestamp',
-                  emailTimestamp: result.emailTimestamp,
-                };
-              }
-            }
+            const manualFallback = await resolveFetchedCodeManualFallback(
+              validateFetchedCodeResult, result, { step, completionStep, attempt, provider: 'custom' }
+            );
+            if (manualFallback) return manualFallback;
 
             throwIfStopped();
             const submitResult = await submitVerificationCode(step, result.code, options);
@@ -1693,24 +1705,7 @@
               throw new Error(`步骤 ${completionStep}：自定义邮箱取码 URL 返回的验证码连续被页面拒绝：${lastRejectedText}`);
             }
 
-            await setState({
-              lastEmailTimestamp: result.emailTimestamp,
-              [stateKey]: result.code,
-            });
-
-            const completionNodeId = await getNodeIdForStep(completionStep);
-            if (!completionNodeId) {
-              throw new Error(`步骤 ${completionStep} 未映射到验证码节点。`);
-            }
-            await completeNodeFromBackground(completionNodeId, {
-              emailTimestamp: result.emailTimestamp,
-              code: result.code,
-              ...(step === 4 && (submitResult?.passwordSubmittedAfterVerification || options.passwordSubmittedAfterVerification) ? { passwordSubmittedAfterVerification: true } : {}),
-              ...(step === 4 && submitResult?.skipProfileStep ? { skipProfileStep: true } : {}),
-              ...(step === 4 && submitResult?.skipProfileStepReason
-                ? { skipProfileStepReason: submitResult.skipProfileStepReason }
-                : {}),
-            });
+            await completeVerificationCodeNode(step, completionStep, stateKey, result, submitResult, options);
 
             return {
               handled: true,
@@ -1782,15 +1777,9 @@
           const hotmailPollConfig = mail.provider === HOTMAIL_PROVIDER
             ? getHotmailVerificationPollConfig(step)
             : null;
-          const beforeSubmit = typeof options.beforeSubmit === 'function'
-            ? options.beforeSubmit
-            : null;
-          const beforeFetchAttempt = typeof options.beforeFetchAttempt === 'function'
-            ? options.beforeFetchAttempt
-            : null;
-          const validateFetchedCodeResult = typeof options.validateFetchedCodeResult === 'function'
-            ? options.validateFetchedCodeResult
-            : null;
+          const beforeSubmit = getFunctionOption(options, 'beforeSubmit');
+          const beforeFetchAttempt = getFunctionOption(options, 'beforeFetchAttempt');
+          const validateFetchedCodeResult = getFunctionOption(options, 'validateFetchedCodeResult');
           const ignorePersistedLastCode = Boolean(hotmailPollConfig?.ignorePersistedLastCode);
           if (state[stateKey] && !ignorePersistedLastCode) {
             rejectedCodes.add(state[stateKey]);
@@ -1808,9 +1797,7 @@
             : getConfiguredVerificationResendCount(step, state, { requestFreshCodeFirst });
           const maxSubmitAttempts = mail.provider === LUCKMAIL_PROVIDER ? 3 : 15;
           const resendIntervalMs = Math.max(0, Number(options.resendIntervalMs) || 0);
-          const externalOnResendRequestedAt = typeof options.onResendRequestedAt === 'function'
-            ? options.onResendRequestedAt
-            : null;
+          const externalOnResendRequestedAt = getFunctionOption(options, 'onResendRequestedAt');
           let lastResendAt = resolveInitialVerificationRequestedAt(
             step,
             state,
@@ -1909,24 +1896,13 @@
               );
 
               throwIfStopped();
-              if (validateFetchedCodeResult) {
-                const validation = await validateFetchedCodeResult(result, {
-                  step,
-                  completionStep,
-                  attempt,
-                  provider: mail.provider,
-                  filterAfterTimestamp: nextFilterAfterTimestamp ?? undefined,
-                  lastResendAt,
-                });
-                if (validation?.ok === false) {
-                  return {
-                    handled: true,
-                    manualFallbackRequired: true,
-                    reason: validation.reason || 'invalid_timestamp',
-                    emailTimestamp: result.emailTimestamp,
-                  };
+              const manualFallback = await resolveFetchedCodeManualFallback(
+                validateFetchedCodeResult, result, {
+                  step, completionStep, attempt, provider: mail.provider,
+                  filterAfterTimestamp: nextFilterAfterTimestamp ?? undefined, lastResendAt,
                 }
-              }
+              );
+              if (manualFallback) return manualFallback;
               await addLog(`步骤 ${step}：已获取${getVerificationCodeLabel(step)}验证码：${result.code}`);
               if (beforeSubmit) {
                 await beforeSubmit(result, {
@@ -1965,24 +1941,7 @@
                 continue;
               }
 
-              await setState({
-                lastEmailTimestamp: result.emailTimestamp,
-                [stateKey]: result.code,
-              });
-
-              const completionNodeId = await getNodeIdForStep(completionStep);
-              if (!completionNodeId) {
-                throw new Error(`步骤 ${completionStep} 未映射到验证码节点。`);
-              }
-              await completeNodeFromBackground(completionNodeId, {
-                emailTimestamp: result.emailTimestamp,
-                code: result.code,
-                ...(step === 4 && (submitResult?.passwordSubmittedAfterVerification || options.passwordSubmittedAfterVerification) ? { passwordSubmittedAfterVerification: true } : {}),
-                ...(step === 4 && submitResult?.skipProfileStep ? { skipProfileStep: true } : {}),
-                ...(step === 4 && submitResult?.skipProfileStepReason
-                  ? { skipProfileStepReason: submitResult.skipProfileStepReason }
-                  : {}),
-              });
+              await completeVerificationCodeNode(step, completionStep, stateKey, result, submitResult, options);
               triggerPostSuccessMailboxCleanup(step, mail);
               return {
                 url: submitResult.url || '',
