@@ -147,6 +147,11 @@
         };
         try {
           const maybePromise = runtime.sendMessage(message, (response) => {
+            const lastError = runtime.lastError || root.chrome?.runtime?.lastError || null;
+            if (lastError) {
+              settle(reject, new Error(lastError.message || String(lastError)));
+              return;
+            }
             settle(resolve, response);
           });
           if (maybePromise && typeof maybePromise.then === 'function') {

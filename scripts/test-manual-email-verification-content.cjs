@@ -116,6 +116,12 @@ function createRuntime() {
           return Promise.reject(next.error || new Error('completion rejected'));
         }
         const response = next.response;
+        if (next.mode === 'callback-last-error') {
+          this.lastError = next.error || { message: 'runtime callback failed' };
+          if (typeof callback === 'function') callback(response);
+          this.lastError = null;
+          return undefined;
+        }
         if (next.mode === 'callback') {
           if (typeof callback === 'function') callback(response);
           return undefined;
@@ -293,6 +299,7 @@ test('completion retries after rejected or unsuccessful acknowledgement', async 
     { mode: 'reject', error: new Error('runtime closed') },
     { mode: 'promise', response: { ok: false } },
     { mode: 'promise', response: { error: 'not accepted' } },
+    { mode: 'callback-last-error', error: { message: 'Receiving end does not exist' }, response: { ok: true } },
   ];
 
   for (const failedResponse of cases) {
