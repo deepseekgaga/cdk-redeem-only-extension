@@ -21,6 +21,7 @@
       getTabId,
       HOTMAIL_PROVIDER,
       ICLOUD_API_PROVIDER = 'icloud-api',
+      isStopError = () => false,
       isTabAlive,
       LUCKMAIL_PROVIDER,
       CLOUDFLARE_TEMP_EMAIL_PROVIDER,
@@ -39,6 +40,8 @@
       shouldUseCustomRegistrationEmail,
       STANDARD_MAIL_VERIFICATION_RESEND_INTERVAL_MS,
       throwIfStopped,
+      validateVerificationCodeFreshness,
+      waitForManualEmailVerification,
       waitForTabStableComplete = null,
     } = deps;
 
@@ -227,6 +230,43 @@
       return password;
     }
 
+    async function waitForManualStep4Verification(signupTabId, reason = 'manual') {
+      if (typeof waitForManualEmailVerification !== 'function') {
+        throw new Error('Step 4 manual email verification coordinator is not available.');
+      }
+      await addLog('Step 4: automatic mailbox verification is unavailable; waiting for manual email verification on the page.', 'warn');
+      const manualResult = await waitForManualEmailVerification({
+        step: 4,
+        tabId: signupTabId,
+        reason,
+      });
+      const pageState = String(manualResult?.pageState || '').trim() || 'unknown';
+      await completeNodeFromBackground('fetch-signup-code', {
+        manualEmailVerification: true,
+        pageState,
+        ...(pageState === 'home' ? { skipProfileStep: true } : {}),
+      });
+      return {
+        handled: true,
+        manualEmailVerification: true,
+        pageState,
+      };
+    }
+
+    function createFetchedCodeFreshnessValidator(provider = '') {
+      if (typeof validateVerificationCodeFreshness !== 'function') {
+        return null;
+      }
+      const normalizedProvider = String(provider || '').trim();
+      return (result = {}) => validateVerificationCodeFreshness({
+        receivedAt: result.emailTimestamp,
+        timestampTrusted: normalizedProvider === ICLOUD_API_PROVIDER
+          ? false
+          : result.timestampTrusted !== false,
+        now: Date.now(),
+      });
+    }
+
     async function executeSignupEmailVerificationStep(state, stepStartedAt, verificationSessionKey, signupTabId = null) {
       const signupProfile = buildSignupProfileForVerificationStep();
       const password = state.password || state.customPassword || '';
@@ -299,7 +339,11 @@
           password: stateForVerification.password || stateForVerification.customPassword || password,
           filterAfterTimestamp: verificationFilterAfterTimestamp,
           beforeFetchAttempt: recoverSignupAuthHttpErrorPageBeforeFetch,
+          validateFetchedCodeResult: createFetchedCodeFreshnessValidator('custom'),
         });
+        if (customResult?.manualFallbackRequired) {
+          return customResult;
+        }
         if (customResult?.handled) {
           return customResult;
         }
@@ -363,7 +407,7 @@
         YYDSMAIL_PROVIDER,
         OUTLOOK_EMAIL_PLUS_PROVIDER,
       ].includes(mail.provider);
-      await resolveVerificationStep(4, state, mail, {
+      const verificationResult = await resolveVerificationStep(4, state, mail, {
         filterAfterTimestamp: mailVerificationFilterAfterTimestamp,
         sessionKey: verificationSessionKey,
         disableTimeBudgetCap: mail.provider === '2925',
@@ -371,12 +415,17 @@
         signupProfile,
         password,
         beforeFetchAttempt: recoverSignupAuthHttpErrorPageBeforeFetch,
+        validateFetchedCodeResult: createFetchedCodeFreshnessValidator(mail.provider),
         resendIntervalMs: mail.provider === LUCKMAIL_PROVIDER
           ? 15000
           : ((mail.provider === HOTMAIL_PROVIDER || mail.provider === ICLOUD_API_PROVIDER || mail.provider === '2925')
             ? 0
             : STANDARD_MAIL_VERIFICATION_RESEND_INTERVAL_MS),
       });
+      if (verificationResult?.manualFallbackRequired) {
+        return verificationResult;
+      }
+      return verificationResult;
     }
 
     async function focusOrOpenMailTab(mail) {
@@ -522,7 +571,26 @@
         return;
       }
 
-      return executeSignupEmailVerificationStep(stateWithPassword, stepStartedAt, verificationSessionKey, signupTabId);
+      const latestManualState = typeof getState === 'function'
+        ? await getState().catch(() => null)
+        : null;
+      if (latestManualState?.manualEmailVerificationEnabled === true) {
+        return waitForManualStep4Verification(signupTabId, 'manual');
+      }
+
+      let verificationResult = null;
+      try {
+        verificationResult = await executeSignupEmailVerificationStep(stateWithPassword, stepStartedAt, verificationSessionKey, signupTabId);
+      } catch (error) {
+        if (isStopError(error)) {
+          throw error;
+        }
+        return waitForManualStep4Verification(signupTabId, 'automatic_failed');
+      }
+      if (verificationResult?.manualFallbackRequired) {
+        return waitForManualStep4Verification(signupTabId, verificationResult.reason || 'automatic_failed');
+      }
+      return verificationResult;
     }
 
     return { executeStep4 };

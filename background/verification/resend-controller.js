@@ -1522,6 +1522,9 @@
           const beforeFetchAttempt = typeof options.beforeFetchAttempt === 'function'
             ? options.beforeFetchAttempt
             : null;
+          const validateFetchedCodeResult = typeof options.validateFetchedCodeResult === 'function'
+            ? options.validateFetchedCodeResult
+            : null;
           const rejectedCodes = new Set(
             [
               state?.[stateKey],
@@ -1646,6 +1649,23 @@
               };
             }
 
+            if (validateFetchedCodeResult) {
+              const validation = await validateFetchedCodeResult(result, {
+                step,
+                completionStep,
+                attempt,
+                provider: 'custom',
+              });
+              if (validation?.ok === false) {
+                return {
+                  handled: true,
+                  manualFallbackRequired: true,
+                  reason: validation.reason || 'invalid_timestamp',
+                  emailTimestamp: result.emailTimestamp,
+                };
+              }
+            }
+
             throwIfStopped();
             const submitResult = await submitVerificationCode(step, result.code, options);
             if (submitResult.invalidCode) {
@@ -1768,6 +1788,9 @@
           const beforeFetchAttempt = typeof options.beforeFetchAttempt === 'function'
             ? options.beforeFetchAttempt
             : null;
+          const validateFetchedCodeResult = typeof options.validateFetchedCodeResult === 'function'
+            ? options.validateFetchedCodeResult
+            : null;
           const ignorePersistedLastCode = Boolean(hotmailPollConfig?.ignorePersistedLastCode);
           if (state[stateKey] && !ignorePersistedLastCode) {
             rejectedCodes.add(state[stateKey]);
@@ -1886,6 +1909,24 @@
               );
 
               throwIfStopped();
+              if (validateFetchedCodeResult) {
+                const validation = await validateFetchedCodeResult(result, {
+                  step,
+                  completionStep,
+                  attempt,
+                  provider: mail.provider,
+                  filterAfterTimestamp: nextFilterAfterTimestamp ?? undefined,
+                  lastResendAt,
+                });
+                if (validation?.ok === false) {
+                  return {
+                    handled: true,
+                    manualFallbackRequired: true,
+                    reason: validation.reason || 'invalid_timestamp',
+                    emailTimestamp: result.emailTimestamp,
+                  };
+                }
+              }
               await addLog(`步骤 ${step}：已获取${getVerificationCodeLabel(step)}验证码：${result.code}`);
               if (beforeSubmit) {
                 await beforeSubmit(result, {
