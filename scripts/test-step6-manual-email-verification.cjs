@@ -139,6 +139,113 @@ test('manual setting skips mailbox preparation and waits without sending or stor
   assert.equal(calls.completed.length, 1);
 });
 
+test('matching Step 4 two-submit risk forces Step 6 manual before mailbox access', async () => {
+  const { calls, executor } = createStep6Harness({
+    stateSnapshots: [{
+      email: 'user@example.com',
+      manualEmailVerificationEnabled: false,
+      step4VerificationRisk: {
+        email: 'USER@example.com',
+        submitCount: 2,
+        manualUsed: false,
+      },
+    }],
+  });
+
+  await runStep6(executor);
+
+  assert.deepEqual(calls.manualWaits, [{ step: 6, tabId: 44, reason: 'step4_risk' }]);
+  assert.equal(calls.getMailConfig.length, 0);
+  assert.equal(calls.preparedMail.length, 0);
+  assert.equal(calls.fetched.length, 0);
+  assert.equal(messageTypes(calls).includes('SUBMIT_SET_GPT_PASSWORD_CODE'), false);
+  assert.equal(messageTypes(calls).includes('SET_GPT_PASSWORD'), true);
+  assert.equal(calls.logs.some((entry) => String(entry.message).includes('步骤 4')), true);
+});
+
+test('matching Step 4 manual-use risk forces Step 6 manual without automatic code work', async () => {
+  const { calls, executor } = createStep6Harness({
+    stateSnapshots: [{
+      email: 'user@example.com',
+      manualEmailVerificationEnabled: false,
+      step4VerificationRisk: {
+        email: 'user@example.com',
+        submitCount: 0,
+        manualUsed: true,
+      },
+    }],
+  });
+
+  await runStep6(executor);
+
+  assert.deepEqual(calls.manualWaits, [{ step: 6, tabId: 44, reason: 'step4_risk' }]);
+  assert.equal(calls.getMailConfig.length, 0);
+  assert.equal(calls.fetched.length, 0);
+  assert.equal(messageTypes(calls).includes('SUBMIT_SET_GPT_PASSWORD_CODE'), false);
+});
+
+test('different-email Step 4 risk does not force Step 6 manual mode', async () => {
+  const { calls, executor } = createStep6Harness({
+    stateSnapshots: [{
+      email: 'user@example.com',
+      manualEmailVerificationEnabled: false,
+      step4VerificationRisk: {
+        email: 'other@example.com',
+        submitCount: 2,
+        manualUsed: true,
+      },
+    }],
+  });
+
+  await runStep6(executor);
+
+  assert.equal(calls.manualWaits.length, 0);
+  assert.equal(calls.getMailConfig.length, 1);
+  assert.equal(messageTypes(calls).includes('SUBMIT_SET_GPT_PASSWORD_CODE'), true);
+});
+
+test('one Step 4 submission without manual use keeps Step 6 automatic', async () => {
+  const { calls, executor } = createStep6Harness({
+    stateSnapshots: [{
+      email: 'user@example.com',
+      manualEmailVerificationEnabled: false,
+      step4VerificationRisk: {
+        email: 'user@example.com',
+        submitCount: 1,
+        manualUsed: false,
+      },
+    }],
+  });
+
+  await runStep6(executor);
+
+  assert.equal(calls.manualWaits.length, 0);
+  assert.equal(calls.getMailConfig.length, 1);
+  assert.equal(messageTypes(calls).includes('SUBMIT_SET_GPT_PASSWORD_CODE'), true);
+});
+
+test('already-open new-password page bypasses Step 4 code-stage risk', async () => {
+  const { calls, executor } = createStep6Harness({
+    startResult: { ready: true, alreadyOnNewPasswordPage: true },
+    stateSnapshots: [{
+      email: 'user@example.com',
+      manualEmailVerificationEnabled: false,
+      step4VerificationRisk: {
+        email: 'user@example.com',
+        submitCount: 2,
+        manualUsed: true,
+      },
+    }],
+  });
+
+  await runStep6(executor);
+
+  assert.equal(calls.manualWaits.length, 0);
+  assert.equal(calls.getMailConfig.length, 0);
+  assert.equal(messageTypes(calls).includes('SUBMIT_SET_GPT_PASSWORD_CODE'), false);
+  assert.equal(messageTypes(calls).includes('SET_GPT_PASSWORD'), true);
+});
+
 test('fresh trusted automatic code reaches page submission and is stored', async () => {
   const { calls, executor } = createStep6Harness();
 

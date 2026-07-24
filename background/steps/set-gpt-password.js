@@ -155,6 +155,21 @@
       );
     }
 
+    function getMatchingStep4VerificationRisk(state = {}, email = '') {
+      const normalizedEmail = normalizeEmail(email);
+      const risk = state?.step4VerificationRisk && typeof state.step4VerificationRisk === 'object'
+        ? state.step4VerificationRisk
+        : {};
+      if (!normalizedEmail || normalizeEmail(risk.email) !== normalizedEmail) {
+        return null;
+      }
+      return {
+        email: normalizedEmail,
+        submitCount: Math.max(0, Math.floor(Number(risk.submitCount) || 0)),
+        manualUsed: risk.manualUsed === true,
+      };
+    }
+
     function resolveSessionEmail(sessionResult = {}) {
       return normalizeEmail(
         sessionResult.email
@@ -1313,8 +1328,27 @@
         password,
       };
       if (!prepareResult?.alreadyOnNewPasswordPage) {
-        if (runtimeState.manualEmailVerificationEnabled === true) {
-          const manualResult = await waitForManualStep6Verification(authTabId, visibleStep, 'manual');
+        const step4Risk = getMatchingStep4VerificationRisk(runtimeState, email);
+        const step4RiskRequiresManual = Boolean(
+          step4Risk && (step4Risk.submitCount >= 2 || step4Risk.manualUsed)
+        );
+        if (runtimeState.manualEmailVerificationEnabled === true || step4RiskRequiresManual) {
+          if (step4RiskRequiresManual) {
+            const riskReasons = [
+              step4Risk.submitCount >= 2 ? `已自动提交 ${step4Risk.submitCount} 次验证码` : '',
+              step4Risk.manualUsed ? '已使用过人工接码' : '',
+            ].filter(Boolean).join('，');
+            await addStepLog(
+              visibleStep,
+              `设置 GPT 密码：步骤 4 ${riskReasons}，本步骤强制人工接码以避免触发认证次数限制。`,
+              'warn'
+            );
+          }
+          const manualResult = await waitForManualStep6Verification(
+            authTabId,
+            visibleStep,
+            step4RiskRequiresManual ? 'step4_risk' : 'manual'
+          );
           authTabId = manualResult.tabId || authTabId;
         } else {
         const mail = typeof getMailConfig === 'function' ? getMailConfig(runtimeState) : null;
