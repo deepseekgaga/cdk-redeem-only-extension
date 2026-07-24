@@ -12,6 +12,12 @@ function loadCoordinatorFactory() {
   return globalThis.createManualEmailVerificationCoordinator;
 }
 
+function loadTerminalPageStateDetector() {
+  loadCoordinatorFactory();
+  assert.equal(typeof globalThis.detectManualEmailVerificationTerminalPageState, 'function');
+  return globalThis.detectManualEmailVerificationTerminalPageState;
+}
+
 function createDeferred() {
   let resolve;
   let reject;
@@ -66,6 +72,18 @@ test('manual email coordinator exposes the requested browser global factory', ()
   assert.equal(typeof coordinator.cancelManualEmailVerification, 'function');
   assert.equal(typeof coordinator.getManualEmailVerificationStatus, 'function');
   assert.equal(typeof coordinator.restorePendingManualEmailVerification, 'function');
+});
+
+test('full-page redirects map to the terminal state for the matching manual step', () => {
+  const detectTerminalPageState = loadTerminalPageStateDetector();
+
+  assert.equal(detectTerminalPageState(4, 'https://chatgpt.com/'), 'home');
+  assert.equal(detectTerminalPageState(4, 'https://chatgpt.com/auth/login'), '');
+  assert.equal(
+    detectTerminalPageState(6, 'https://auth.openai.com/reset-password/new-password'),
+    'new_password'
+  );
+  assert.equal(detectTerminalPageState(6, 'https://auth.openai.com/reset-password'), '');
 });
 
 test('wait persists the exact active manual email verification record and returns a cloned status', async () => {
@@ -183,6 +201,26 @@ test('persisted completion after restart clears, broadcasts, and resumes auto-ru
   assert.deepEqual(broadcasts.at(-1), state.manualEmailVerification);
   assert.equal(resumeCalls.length, 1);
   assert.deepEqual(resumeCalls[0], { reason: 'manual_email_verification_completed', step: 4, tabId: 7, pageState: 'already_verified' });
+});
+
+test('concurrent completion signals are serialized and resume auto-run only once', async () => {
+  const { coordinator, resumeCalls } = createHarness({
+    manualEmailVerification: {
+      active: true,
+      step: 4,
+      tabId: 7,
+      reason: 'duplicate completion signals',
+      startedAt: 1600000000000,
+    },
+  });
+
+  const results = await Promise.all([
+    coordinator.completeManualEmailVerification({ step: 4, tabId: 7, pageState: 'home' }),
+    coordinator.completeManualEmailVerification({ step: 4, tabId: 7, pageState: 'home' }),
+  ]);
+
+  assert.deepEqual(results.sort(), [false, true]);
+  assert.equal(resumeCalls.length, 1);
 });
 
 test('mismatched or nonterminal persisted completion returns false and preserves pending state', async () => {

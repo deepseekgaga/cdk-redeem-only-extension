@@ -10,6 +10,8 @@
     4: new Set(['profile', 'passkey', 'home', 'already_verified']),
     6: new Set(['new_password', 'already_verified']),
   });
+  const CHATGPT_HOME_HOSTS = new Set(['chatgpt.com', 'www.chatgpt.com', 'chat.openai.com']);
+  const AUTH_HOSTS = new Set(['auth.openai.com', 'auth0.openai.com', 'accounts.openai.com']);
 
   function cloneStatus(status) {
     return {
@@ -50,6 +52,34 @@
     return Boolean(terminalStates && terminalStates.has(pageState));
   }
 
+  function detectManualEmailVerificationTerminalPageState(step, rawUrl = '') {
+    const normalizedStep = normalizeStep(step);
+    const url = String(rawUrl || '').trim();
+    if (!normalizedStep || !url) {
+      return '';
+    }
+
+    let parsed;
+    try {
+      parsed = new URL(url);
+    } catch {
+      return '';
+    }
+
+    const host = String(parsed.hostname || '').toLowerCase();
+    const path = String(parsed.pathname || '');
+    if (normalizedStep === 4 && CHATGPT_HOME_HOSTS.has(host)) {
+      if (/^\/(?:auth|create-account|email-verification|log-in|login)(?:[/?#]|$)/i.test(path)) {
+        return '';
+      }
+      return 'home';
+    }
+    if (normalizedStep === 6 && AUTH_HOSTS.has(host) && /\/reset-password\/new-password(?:[/?#]|$)/i.test(path)) {
+      return 'new_password';
+    }
+    return '';
+  }
+
   function createCancellationError(reason) {
     const suffix = reason ? `: ${String(reason)}` : '';
     const error = new Error(`Manual email verification cancelled${suffix}`);
@@ -75,6 +105,7 @@
     let waiter = null;
     let lastKnownStatus = clearStatus();
     let persistenceChain = Promise.resolve();
+    let completionChain = Promise.resolve();
     let persistenceGeneration = 0;
 
     function getPersistedStatusFromSnapshot(snapshot) {
@@ -155,7 +186,7 @@
       return promise;
     }
 
-    async function completeManualEmailVerification(options = {}) {
+    async function completeManualEmailVerificationInternal(options = {}) {
       const step = normalizeStep(options.step);
       const tabId = normalizePositiveInteger(options.tabId);
       const pageState = normalizePageState(options.pageState);
@@ -194,6 +225,12 @@
       return true;
     }
 
+    function completeManualEmailVerification(options = {}) {
+      const completionTask = completionChain.then(() => completeManualEmailVerificationInternal(options));
+      completionChain = completionTask.catch(() => {});
+      return completionTask;
+    }
+
     async function cancelManualEmailVerification(reason = '') {
       const activeWaiter = waiter;
       waiter = null;
@@ -222,7 +259,11 @@
   }
 
   root.createManualEmailVerificationCoordinator = createManualEmailVerificationCoordinator;
+  root.detectManualEmailVerificationTerminalPageState = detectManualEmailVerificationTerminalPageState;
   if (typeof module !== 'undefined' && module.exports) {
-    module.exports = { createManualEmailVerificationCoordinator };
+    module.exports = {
+      createManualEmailVerificationCoordinator,
+      detectManualEmailVerificationTerminalPageState,
+    };
   }
 })(typeof self !== 'undefined' ? self : globalThis);

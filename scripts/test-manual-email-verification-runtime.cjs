@@ -77,6 +77,25 @@ test('no-live-waiter resume resets the unfinished manual node from running to pe
   assert.ok(recoverySource.indexOf("await broadcastAutoRunStatus('waiting_email'") < recoverySource.indexOf('return resumeAutoRun()'));
 });
 
+test('tab navigation completes pending manual verification after a full-page redirect', () => {
+  assert.match(backgroundSource, /function handleTrackedTabUpdated\(tabId, changeInfo, tab\) \{[\s\S]*completeManualEmailVerificationAfterTabNavigation/);
+  assert.match(backgroundSource, /detectManualEmailVerificationTerminalPageState\(/);
+  assert.match(backgroundSource, /completeManualEmailVerification\(\{[\s\S]*pageState/);
+});
+
+test('completed nodes do not become failed when post-completion side effects throw', () => {
+  const completionSource = backgroundSource.slice(
+    backgroundSource.indexOf('async function completeNodeFromBackground'),
+    backgroundSource.indexOf('async function failNodeFromBackground')
+  );
+  const nonLastSource = completionSource.slice(
+    completionSource.lastIndexOf('  try {\n    await runCompletedNodeSideEffects')
+  );
+  assert.match(nonLastSource, /try\s*\{\s*await runCompletedNodeSideEffects/);
+  assert.match(nonLastSource, /catch\s*\(error\)\s*\{[\s\S]*reportCompletedNodeSideEffectError\(normalizedNodeId, error\)/);
+  assert.match(nonLastSource, /notifyNodeComplete\(normalizedNodeId, payload\)/);
+});
+
 test('manual verification broadcasts omit OTP fields and send inactive clears to the captured content tab', () => {
   const broadcasterSource = fs.readFileSync(path.join(rootDir, 'background', 'verification', 'manual-email-status-broadcaster.js'), 'utf8');
   assert.match(backgroundSource, /function broadcastManualEmailVerificationStatus\(status = \{\}\)/);

@@ -10282,6 +10282,32 @@ async function reportCompletedNodeSideEffectError(nodeId, error) {
   await addLog(`已完成，但完成后的收尾处理失败：${message}`, 'warn', { nodeId });
 }
 
+async function completeManualEmailVerificationAfterTabNavigation(tabId, changeInfo = {}, tab = {}) {
+  if (String(changeInfo?.status || '').toLowerCase() !== 'complete') {
+    return false;
+  }
+  const numericTabId = Number(tabId) || 0;
+  if (!numericTabId) {
+    return false;
+  }
+  const state = await getState();
+  const pending = state?.manualEmailVerification || {};
+  if (!pending.active || Number(pending.tabId) !== numericTabId) {
+    return false;
+  }
+  const pageState = typeof self.detectManualEmailVerificationTerminalPageState === 'function'
+    ? self.detectManualEmailVerificationTerminalPageState(pending.step, tab?.url || changeInfo?.url || '')
+    : '';
+  if (!pageState) {
+    return false;
+  }
+  return manualEmailVerificationCoordinator.completeManualEmailVerification({
+    step: pending.step,
+    tabId: numericTabId,
+    pageState,
+  });
+}
+
 async function completeNodeFromBackground(nodeId, payload = {}) {
   const normalizedNodeId = String(nodeId || '').trim();
   if (!normalizedNodeId) {
@@ -10310,7 +10336,15 @@ async function completeNodeFromBackground(nodeId, payload = {}) {
     return;
   }
 
-  await runCompletedNodeSideEffects(normalizedNodeId, payload, completionState, lastNodeId);
+  try {
+    await runCompletedNodeSideEffects(normalizedNodeId, payload, completionState, lastNodeId);
+  } catch (error) {
+    try {
+      await reportCompletedNodeSideEffectError(normalizedNodeId, error);
+    } catch (reportError) {
+      console.warn(LOG_PREFIX, `[completeNodeFromBackground] failed to report post-completion side effect error for node ${normalizedNodeId}:`, reportError);
+    }
+  }
   notifyNodeComplete(normalizedNodeId, payload);
 }
 
@@ -15124,6 +15158,9 @@ function handleAutoRunTimerAlarm(alarm) {
 function handleTrackedTabUpdated(tabId, changeInfo, tab) {
   plusSuccessSessionUploadManager?.handleTabUpdated(tabId, changeInfo, tab).catch((err) => {
     console.error(LOG_PREFIX, 'Failed to process ChatGPT payments success continuation:', err);
+  });
+  completeManualEmailVerificationAfterTabNavigation(tabId, changeInfo, tab).catch((err) => {
+    console.warn(LOG_PREFIX, 'Failed to complete manual email verification after tab navigation:', err);
   });
 }
 
