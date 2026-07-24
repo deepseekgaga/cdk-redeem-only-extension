@@ -78,6 +78,7 @@ importScripts(
   'background/verification/code-extractor.js',
   'background/verification/code-freshness.js',
   'background/verification/assurivo-feed-client.js',
+  'background/verification/step4-submit-budget.js',
   'background/verification/resend-controller.js',
   'background/verification-flow.js',
   'background/auto-run/summary-builder.js',

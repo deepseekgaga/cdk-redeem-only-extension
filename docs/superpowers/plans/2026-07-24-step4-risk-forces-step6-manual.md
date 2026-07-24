@@ -4,7 +4,7 @@
 
 **Goal:** Cap Step 4 at two actual automatic verification-code submissions per email, switch the second failed/ambiguous attempt to manual verification, and force Step 6 manual verification when Step 4 used two submissions or manual recovery.
 
-**Architecture:** Keep one runtime-only `step4VerificationRisk` record in session state. The shared verification resend controller reserves and counts each Step 4 `FILL_CODE` send before transport, blocks any third send, and returns a manual-fallback result that both custom and standard mailbox resolvers propagate. The Step 4 executor marks all manual paths, while the Step 6 executor checks the same-email risk record before touching mailbox automation.
+**Architecture:** Keep one runtime-only `step4VerificationRisk` record in session state. The shared verification resend controller delegates reservation and retry-budget bookkeeping to `background/verification/step4-submit-budget.js`, which counts each Step 4 `FILL_CODE` send before transport, blocks any third send, and returns a manual-fallback result that both custom and standard mailbox resolvers propagate. The Step 4 executor marks all manual paths, while the Step 6 executor checks the same-email risk record before touching mailbox automation.
 
 **Tech Stack:** Chrome MV3 background scripts, browser-global JavaScript modules, Node.js `node:test`, CommonJS test harnesses.
 
@@ -128,6 +128,7 @@ git commit -m "Expose the unsafe third registration verification attempt" -m "Te
 ### Task 2: Implement the Step 4 submission reservation and hard stop
 
 **Files:**
+- Create: `background/verification/step4-submit-budget.js`
 - Modify: `background/verification/resend-controller.js:8-50`
 - Modify: `background/verification/resend-controller.js:1267-1516`
 - Modify: `background/verification/resend-controller.js:1546-1715`

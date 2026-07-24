@@ -1336,11 +1336,11 @@
           if (step4RiskRequiresManual) {
             const riskReasons = [
               step4Risk.submitCount >= 2 ? `已自动提交 ${step4Risk.submitCount} 次验证码` : '',
-              step4Risk.manualUsed ? '已使用过人工接码' : '',
+              step4Risk.manualUsed ? '已使用过手动邮箱验证码' : '',
             ].filter(Boolean).join('，');
             await addStepLog(
               visibleStep,
-              `设置 GPT 密码：步骤 4 ${riskReasons}，本步骤强制人工接码以避免触发认证次数限制。`,
+              `设置 GPT 密码：步骤 4 ${riskReasons}，本步骤改用手动邮箱验证码以避免触发认证次数限制。`,
               'warn'
             );
           }

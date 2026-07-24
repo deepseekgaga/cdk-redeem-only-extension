@@ -1,10 +1,12 @@
 (function attachMultiPageVerificationResendController(root, factory) {
-  const api = factory();
+  const step4SubmitBudget = root.MultiPageStep4VerificationSubmitBudget
+    || (typeof require === 'function' ? require('./step4-submit-budget.js') : null);
+  const api = factory(step4SubmitBudget);
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = api;
   }
   root.MultiPageVerificationResendController = api;
-})(typeof self !== 'undefined' ? self : globalThis, function createMultiPageVerificationResendControllerModule() {
+})(typeof self !== 'undefined' ? self : globalThis, function createMultiPageVerificationResendControllerModule(step4SubmitBudgetModule) {
   function createVerificationResendController(context = {}) {
     const constants = context.constants || {};
     const { DEFAULT_SIGNUP_VERIFICATION_CODE_WAIT_SECONDS, MAX_SIGNUP_VERIFICATION_CODE_WAIT_SECONDS, STEP4_ASSURIVO_RESEND_CONFIRM_TIMEOUT_MS, STEP4_ASSURIVO_EMPTY_FEED_WAIT_MS, POST_SUBMIT_CONFIRM_TIMEOUT_MS, POST_SUBMIT_CONFIRM_POLL_INTERVAL_MS, STEP4_STUCK_VERIFICATION_RESUBMIT_LIMIT } = constants;
@@ -58,85 +60,12 @@
         return '';
       });
     let activeVerificationLogStep = null;
-    const STEP4_AUTOMATIC_SUBMIT_LIMIT = 2;
-
-    function normalizeVerificationEmail(value = '') {
-      return String(value || '').trim().toLowerCase();
-    }
-
-    function resolveStep4VerificationEmail(state = {}) {
-      const accountIdentifierType = String(state?.accountIdentifierType || '').trim().toLowerCase();
-      return normalizeVerificationEmail(
-        state?.email
-        || state?.registrationEmailState?.current
-        || (accountIdentifierType === 'email' ? state?.accountIdentifier : '')
-      );
-    }
-
-    async function getStep4RiskSnapshot(verificationState = {}) {
-      const latestState = typeof getState === 'function'
-        ? await getState().catch(() => null)
-        : null;
-      const mergedState = latestState && typeof latestState === 'object'
-        ? { ...verificationState, ...latestState }
-        : verificationState;
-      const email = resolveStep4VerificationEmail(mergedState);
-      const risk = mergedState?.step4VerificationRisk && typeof mergedState.step4VerificationRisk === 'object'
-        ? mergedState.step4VerificationRisk
-        : {};
-      const sameEmail = Boolean(email && normalizeVerificationEmail(risk.email) === email);
-      return { email, risk, sameEmail };
-    }
-
-    function getStep4SubmitCount(snapshot = {}) {
-      return snapshot.sameEmail
-        ? Math.max(0, Math.floor(Number(snapshot.risk?.submitCount) || 0))
-        : 0;
-    }
-
-    function buildStep4SubmitLimitFallback(submitCount = STEP4_AUTOMATIC_SUBMIT_LIMIT) {
-      return {
-        handled: true,
-        manualFallbackRequired: true,
-        reason: 'automatic_submit_limit',
-        step4SubmitCount: Math.max(0, Math.floor(Number(submitCount) || 0)),
-      };
-    }
-
-    async function getStep4SubmitLimitFallback(verificationState = {}) {
-      const snapshot = await getStep4RiskSnapshot(verificationState);
-      const submitCount = getStep4SubmitCount(snapshot);
-      return submitCount >= STEP4_AUTOMATIC_SUBMIT_LIMIT
-        ? buildStep4SubmitLimitFallback(submitCount)
-        : null;
-    }
-
-    async function reserveStep4AutomaticSubmit(verificationState = {}) {
-      const snapshot = await getStep4RiskSnapshot(verificationState);
-      const submitCount = getStep4SubmitCount(snapshot);
-      if (!snapshot.email || submitCount >= STEP4_AUTOMATIC_SUBMIT_LIMIT || typeof setState !== 'function') {
-        return {
-          allowed: false,
-          email: snapshot.email,
-          submitCount,
-        };
-      }
-      const nextRisk = {
-        email: snapshot.email,
-        submitCount: submitCount + 1,
-        manualUsed: snapshot.sameEmail && snapshot.risk?.manualUsed === true,
-      };
-      await setState({ step4VerificationRisk: nextRisk });
-      return {
-        allowed: true,
-        ...nextRisk,
-      };
-    }
-
+    const createStep4SubmitBudget = step4SubmitBudgetModule?.createStep4VerificationSubmitBudget;
+    if (typeof createStep4SubmitBudget !== 'function') throw new Error('Step 4 verification submit budget module is not loaded.');
+    const step4SubmitBudget = createStep4SubmitBudget({ getState, setState });
     function getActiveVerificationLogStep() {
       return activeVerificationLogStep;
     }
-
     function addLog(message, level = 'info', options = {}) {
       const nextOptions = options && typeof options === 'object' ? { ...options } : {};
       if (!nextOptions.step && activeVerificationLogStep) nextOptions.step = activeVerificationLogStep;
@@ -158,15 +87,12 @@
     const buildAssurivoVerificationUrl = (...args) => context.buildAssurivoVerificationUrl(...args);
     const resolveMailPollingTimeouts = (...args) => context.resolveMailPollingTimeouts(...args);
     const fetchCustomEmailVerificationCode = (...args) => context.fetchCustomEmailVerificationCode(...args);
-
         function getVerificationCodeStateKey(step) {
           return step === 4 ? 'lastSignupCode' : 'lastLoginCode';
         }
-
         function getVerificationCodeLabel(step) {
           return step === 4 ? '注册' : '登录';
         }
-
         function normalizeSignupVerificationCodeWaitSeconds(value, fallback = DEFAULT_SIGNUP_VERIFICATION_CODE_WAIT_SECONDS) {
           const rawValue = String(value ?? '').trim();
           const fallbackNumber = Number.parseInt(String(fallback ?? '').trim(), 10);
@@ -182,7 +108,6 @@
           }
           return Math.max(0, Math.min(MAX_SIGNUP_VERIFICATION_CODE_WAIT_SECONDS, numeric));
         }
-
         async function waitBeforeFetchingSignupVerificationCode(step, state = {}, attempt = 1, maxAttempts = 1, reason = '') {
           if (Number(step) !== 4) {
             return;
@@ -1442,67 +1367,21 @@
             await addLog(`步骤 4：验证码提交后页面已切换到${getStep4FallbackLabel(fallback)}，按提交成功继续。`, 'warn');
             return buildStep4FallbackSubmitSuccess(fallback);
           };
-          const sendStep4VerificationCode = async () => {
-            for (let replayAttempt = 0; replayAttempt <= STEP4_STUCK_VERIFICATION_RESUBMIT_LIMIT; replayAttempt += 1) {
-              let response = null;
-              const reservation = await reserveStep4AutomaticSubmit(options.verificationState || {});
-              if (!reservation.allowed) {
-                return buildStep4SubmitLimitFallback(reservation.submitCount);
-              }
-              try {
-                response = await sendToContentScriptResilient('signup-page', message, {
-                  timeoutMs: Math.max(baseResponseTimeoutMs + 15000, 30000),
-                  retryDelayMs: 700,
-                  responseTimeoutMs: baseResponseTimeoutMs,
-                  logMessage: '认证页正在切换，等待页面重新就绪后继续确认验证码提交结果...',
-                  logStep: completionStep,
-                  logStepKey: 'fetch-signup-code',
-                });
-              } catch (err) {
-                if (isRetryableVerificationTransportError(err)) {
-                  const recovered = await recoverStep4AfterSlowSubmit();
-                  if (recovered) {
-                    return { ...recovered, step4SubmitCount: reservation.submitCount };
-                  }
-                  if (reservation.submitCount >= STEP4_AUTOMATIC_SUBMIT_LIMIT) {
-                    return buildStep4SubmitLimitFallback(reservation.submitCount);
-                  }
-                  if (replayAttempt < STEP4_STUCK_VERIFICATION_RESUBMIT_LIMIT) {
-                    await addLog(
-                      `步骤 4：验证码提交通信中断且未确认页面结果，正在使用剩余的一次机会重提同一个验证码。`,
-                      'warn'
-                    );
-                    continue;
-                  }
-                }
-                throw err;
-              }
-
-              if (response?.error) {
-                throw new Error(response.error);
-              }
-              if (!isStep4PendingVerificationSubmitResult(response)) {
-                return { ...(response || {}), step4SubmitCount: reservation.submitCount };
-              }
-
-              const recovered = await recoverStep4AfterSlowSubmit();
-              if (recovered) {
-                return { ...recovered, step4SubmitCount: reservation.submitCount };
-              }
-              if (reservation.submitCount >= STEP4_AUTOMATIC_SUBMIT_LIMIT) {
-                return buildStep4SubmitLimitFallback(reservation.submitCount);
-              }
-              if (replayAttempt < STEP4_STUCK_VERIFICATION_RESUBMIT_LIMIT) {
-                await addLog(
-                  `步骤 4：验证码提交后仍未确认跳转且页面没有明确错误，正在重提同一个验证码（${replayAttempt + 1}/${STEP4_STUCK_VERIFICATION_RESUBMIT_LIMIT}）。`,
-                  'warn'
-                );
-                continue;
-              }
-              return { ...(response || {}), step4SubmitCount: reservation.submitCount };
-            }
-            return {};
-          };
+          const sendStep4VerificationCode = () => step4SubmitBudget.submit({
+            verificationState: options.verificationState || {},
+            maxReplayAttempts: STEP4_STUCK_VERIFICATION_RESUBMIT_LIMIT,
+            send: () => sendToContentScriptResilient('signup-page', message, {
+              timeoutMs: Math.max(baseResponseTimeoutMs + 15000, 30000), retryDelayMs: 700,
+              responseTimeoutMs: baseResponseTimeoutMs,
+              logMessage: '认证页正在切换，等待页面重新就绪后继续确认验证码提交结果...',
+              logStep: completionStep, logStepKey: 'fetch-signup-code',
+            }),
+            recover: recoverStep4AfterSlowSubmit,
+            isPending: isStep4PendingVerificationSubmitResult,
+            isRetryableTransportError: isRetryableVerificationTransportError,
+            onTransportReplay: () => addLog('步骤 4：验证码提交通信中断且未确认页面结果，正在使用剩余的一次机会重提同一个验证码。', 'warn'),
+            onReplay: ({ replayAttempt }) => addLog(`步骤 4：验证码提交后仍未确认跳转且页面没有明确错误，正在重提同一个验证码（${replayAttempt + 1}/${STEP4_STUCK_VERIFICATION_RESUBMIT_LIMIT}）。`, 'warn'),
+          });
           if (step === 4 && typeof sendToContentScriptResilient === 'function') {
             result = await sendStep4VerificationCode();
           } else if (typeof sendToContentScriptResilient === 'function' && !shouldAvoidReplaySubmit) {
@@ -1655,7 +1534,7 @@
           let assurivoEmptyFeedResendRequested = false;
 
           if (step === 4) {
-            const submitLimitFallback = await getStep4SubmitLimitFallback(state);
+            const submitLimitFallback = await step4SubmitBudget.getLimitFallback(state);
             if (submitLimitFallback) return submitLimitFallback;
           }
 
@@ -1786,8 +1665,8 @@
               rejectedCodes.add(result.code);
               lastRejectedText = submitResult.errorText || result.code;
               await addLog(`步骤 ${completionStep}：自定义邮箱取码 URL 返回的验证码被页面拒绝：${lastRejectedText}`, 'warn');
-              if (step === 4 && submitResult.step4SubmitCount >= STEP4_AUTOMATIC_SUBMIT_LIMIT) {
-                return buildStep4SubmitLimitFallback(submitResult.step4SubmitCount);
+              if (step === 4 && step4SubmitBudget.isLimitReached(submitResult)) {
+                return step4SubmitBudget.buildLimitFallback(submitResult.step4SubmitCount);
               }
               if (attempt < maxAttempts) {
                 try {
@@ -1910,7 +1789,7 @@
           );
 
           if (step === 4) {
-            const submitLimitFallback = await getStep4SubmitLimitFallback(state);
+            const submitLimitFallback = await step4SubmitBudget.getLimitFallback(state);
             if (submitLimitFallback) return submitLimitFallback;
           }
 
@@ -2036,8 +1915,8 @@
                 rejectedCodes.add(result.code);
                 await addLog(`步骤 ${step}：验证码被页面拒绝：${submitResult.errorText || result.code}`, 'warn');
 
-                if (step === 4 && submitResult.step4SubmitCount >= STEP4_AUTOMATIC_SUBMIT_LIMIT) {
-                  return buildStep4SubmitLimitFallback(submitResult.step4SubmitCount);
+                if (step === 4 && step4SubmitBudget.isLimitReached(submitResult)) {
+                  return step4SubmitBudget.buildLimitFallback(submitResult.step4SubmitCount);
                 }
 
                 if (attempt >= maxSubmitAttempts) {
