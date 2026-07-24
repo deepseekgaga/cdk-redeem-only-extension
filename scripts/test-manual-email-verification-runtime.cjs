@@ -88,9 +88,11 @@ test('completed nodes do not become failed when post-completion side effects thr
     backgroundSource.indexOf('async function completeNodeFromBackground'),
     backgroundSource.indexOf('async function failNodeFromBackground')
   );
-  const nonLastSource = completionSource.slice(
-    completionSource.lastIndexOf('  try {\n    await runCompletedNodeSideEffects')
+  const nonLastStart = Math.max(
+    completionSource.lastIndexOf('  try {\n    await runCompletedNodeSideEffects'),
+    completionSource.lastIndexOf('  try {\r\n    await runCompletedNodeSideEffects')
   );
+  const nonLastSource = completionSource.slice(nonLastStart);
   assert.match(nonLastSource, /try\s*\{\s*await runCompletedNodeSideEffects/);
   assert.match(nonLastSource, /catch\s*\(error\)\s*\{[\s\S]*reportCompletedNodeSideEffectError\(normalizedNodeId, error\)/);
   assert.match(nonLastSource, /notifyNodeComplete\(normalizedNodeId, payload\)/);
