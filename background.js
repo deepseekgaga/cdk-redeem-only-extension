@@ -760,6 +760,11 @@ const DEFAULT_STATE = {
   icloudAliasCacheAt: 0,
   lastEmailTimestamp: null, // 最近一次获取到邮箱数据的运行时时间戳。
   lastSignupCode: null, // 注册验证码，运行时由程序自动读取并写入。
+  step4VerificationRisk: {
+    email: '',
+    submitCount: 0,
+    manualUsed: false,
+  },
   lastLoginCode: null, // 登录验证码，运行时由程序自动读取并写入。
   localhostUrl: null, // 运行时捕获到的 localhost 回调地址，不要手动预填。
   localCpaJsonOAuthState: null, // 本地 CPA JSON OAuth state。
@@ -1677,6 +1682,11 @@ async function clearCurrentRegistrationEmailRuntimeState(state = {}, options = {
 
   updates.lastEmailTimestamp = null;
   updates.lastSignupCode = null;
+  updates.step4VerificationRisk = {
+    email: '',
+    submitCount: 0,
+    manualUsed: false,
+  };
   updates.lastLoginCode = null;
   updates.signupVerificationRequestedAt = null;
   updates.loginVerificationRequestedAt = null;
@@ -9006,6 +9016,11 @@ function getDownstreamStateResets(step, state = {}) {
       oauthFlowDeadlineAt: null,
       oauthFlowDeadlineSourceUrl: null,
       lastSignupCode: null,
+      step4VerificationRisk: {
+        email: '',
+        submitCount: 0,
+        manualUsed: false,
+      },
       lastLoginCode: null,
       localhostUrl: null,
     };
@@ -9024,6 +9039,11 @@ function getDownstreamStateResets(step, state = {}) {
       oauthFlowDeadlineAt: null,
       oauthFlowDeadlineSourceUrl: null,
       lastSignupCode: null,
+      step4VerificationRisk: {
+        email: '',
+        submitCount: 0,
+        manualUsed: false,
+      },
       lastLoginCode: null,
       localhostUrl: null,
     };
@@ -9039,6 +9059,11 @@ function getDownstreamStateResets(step, state = {}) {
       oauthFlowDeadlineAt: null,
       oauthFlowDeadlineSourceUrl: null,
       lastSignupCode: null,
+      step4VerificationRisk: {
+        email: '',
+        submitCount: 0,
+        manualUsed: false,
+      },
       lastLoginCode: null,
       localhostUrl: null,
     };

@@ -1,9 +1,13 @@
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
 const test = require('node:test');
 
 require('../background/verification/resend-controller.js');
 
 const { createVerificationResendController } = globalThis.MultiPageVerificationResendController;
+
+const EMPTY_STEP4_RISK_PATTERN = /(?:updates\.)?step4VerificationRisk\s*[:=]\s*\{\s*email:\s*'',\s*submitCount:\s*0,\s*manualUsed:\s*false,?\s*\}/s;
 
 function createHarness(options = {}) {
   const calls = {
@@ -197,4 +201,44 @@ test('mailbox fetch starts before the first Step 4 submission is counted', async
   assert.equal(riskBeforeFetch, null);
   assert.equal(harness.calls.fillCodes.length, 1);
   assert.equal(harness.state.step4VerificationRisk.submitCount, 1);
+});
+
+test('background defaults and registration resets clear Step 4 verification risk', () => {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'background.js'), 'utf8');
+  const defaultSection = source.slice(
+    source.indexOf('const DEFAULT_STATE = {'),
+    source.indexOf('const settingsNormalizers')
+  );
+  const clearEmailSection = source.slice(
+    source.indexOf('async function clearCurrentRegistrationEmailRuntimeState'),
+    source.indexOf('function getCustomEmailPoolEmailForRun')
+  );
+  const resetSection = source.slice(
+    source.indexOf('function getDownstreamStateResets'),
+    source.indexOf('async function invalidateDownstreamAfterStepRestart')
+  );
+
+  assert.match(defaultSection, EMPTY_STEP4_RISK_PATTERN);
+  assert.match(clearEmailSection, EMPTY_STEP4_RISK_PATTERN);
+
+  const stepOneReset = resetSection.slice(
+    resetSection.indexOf('if (step <= 1)'),
+    resetSection.indexOf('if (step === 2)')
+  );
+  const stepTwoReset = resetSection.slice(
+    resetSection.indexOf('if (step === 2)'),
+    resetSection.indexOf('if (step === 3 || step === 4)')
+  );
+  const stepFourReset = resetSection.slice(
+    resetSection.indexOf('if (step === 3 || step === 4)'),
+    resetSection.indexOf('if (step === 5 || step === 6 || step === 7 || step === 8)')
+  );
+  const stepSixReset = resetSection.slice(
+    resetSection.indexOf('if (step === 5 || step === 6 || step === 7 || step === 8)')
+  );
+
+  assert.match(stepOneReset, EMPTY_STEP4_RISK_PATTERN);
+  assert.match(stepTwoReset, EMPTY_STEP4_RISK_PATTERN);
+  assert.match(stepFourReset, EMPTY_STEP4_RISK_PATTERN);
+  assert.doesNotMatch(stepSixReset, EMPTY_STEP4_RISK_PATTERN);
 });
