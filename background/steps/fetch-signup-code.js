@@ -37,6 +37,7 @@
       sendToContentScript,
       sendToContentScriptResilient,
       setPasswordState,
+      setState = async () => {},
       isRetryableContentScriptTransportError = () => false,
       shouldUseCustomRegistrationEmail,
       STANDARD_MAIL_VERIFICATION_RESEND_INTERVAL_MS,
@@ -194,6 +195,28 @@
       };
     }
 
+    async function markStep4ManualVerificationUsed(fallbackState = {}) {
+      const latestState = typeof getState === 'function'
+        ? await getState().catch(() => null)
+        : null;
+      const state = latestState && typeof latestState === 'object'
+        ? { ...fallbackState, ...latestState }
+        : fallbackState;
+      const email = String(resolvePasswordAccountIdentity(state).email || '').trim().toLowerCase();
+      if (!email) return;
+      const risk = state?.step4VerificationRisk && typeof state.step4VerificationRisk === 'object'
+        ? state.step4VerificationRisk
+        : {};
+      const sameEmail = String(risk.email || '').trim().toLowerCase() === email;
+      await setState({
+        step4VerificationRisk: {
+          email,
+          submitCount: sameEmail ? Math.max(0, Math.floor(Number(risk.submitCount) || 0)) : 0,
+          manualUsed: true,
+        },
+      });
+    }
+
     function isStatePasswordForIdentity(state = {}, identity = {}) {
       const password = String(state?.password || '').trim();
       if (!password) return false;
@@ -231,10 +254,11 @@
       return password;
     }
 
-    async function waitForManualStep4Verification(signupTabId, reason = 'manual') {
+    async function waitForManualStep4Verification(signupTabId, reason = 'manual', fallbackState = {}) {
       if (typeof waitForManualEmailVerification !== 'function') {
         throw new Error('Step 4 manual email verification coordinator is not available.');
       }
+      await markStep4ManualVerificationUsed(fallbackState);
       await addLog('Step 4: automatic mailbox verification is unavailable; waiting for manual email verification on the page.', 'warn');
       const manualResult = await waitForManualEmailVerification({
         step: 4,
@@ -576,7 +600,7 @@
         ? await getState().catch(() => null)
         : null;
       if (latestManualState?.manualEmailVerificationEnabled === true) {
-        return waitForManualStep4Verification(signupTabId, 'manual');
+        return waitForManualStep4Verification(signupTabId, 'manual', stateWithPassword);
       }
 
       let verificationResult = null;
@@ -587,12 +611,16 @@
           throw error;
         }
         if (isVerificationMailPollingError(error)) {
-          return waitForManualStep4Verification(signupTabId, 'automatic_failed');
+          return waitForManualStep4Verification(signupTabId, 'automatic_failed', stateWithPassword);
         }
         throw error;
       }
       if (verificationResult?.manualFallbackRequired) {
-        return waitForManualStep4Verification(signupTabId, verificationResult.reason || 'automatic_failed');
+        return waitForManualStep4Verification(
+          signupTabId,
+          verificationResult.reason || 'automatic_failed',
+          stateWithPassword
+        );
       }
       return verificationResult;
     }

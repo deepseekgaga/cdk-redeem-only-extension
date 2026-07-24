@@ -111,14 +111,19 @@ function createStep4Harness(options = {}) {
     manualWaits: [],
     logs: [],
     mailOpened: [],
+    sequence: [],
+    statePatches: [],
   };
   const stopError = Object.assign(new Error('stopped'), { code: 'STOP' });
   const stateSnapshots = Array.isArray(options.stateSnapshots)
     ? [...options.stateSnapshots]
     : [{ manualEmailVerificationEnabled: false }];
-  const getState = async () => (
-    stateSnapshots.length > 1 ? stateSnapshots.shift() : (stateSnapshots[0] || {})
-  );
+  let mutableState = {};
+  const getState = async () => {
+    const snapshot = stateSnapshots.length > 1 ? stateSnapshots.shift() : (stateSnapshots[0] || {});
+    mutableState = { ...mutableState, ...snapshot };
+    return { ...mutableState };
+  };
   const executor = createStep4Executor({
     addLog: async (message, level = 'info') => calls.logs.push({ message, level }),
     chrome: { tabs: { async update() {} } },
@@ -160,11 +165,17 @@ function createStep4Harness(options = {}) {
       throw new Error(`unexpected message: ${message.type}`);
     },
     setPasswordState: async () => {},
+    setState: async (patch) => {
+      calls.sequence.push('setState');
+      calls.statePatches.push(patch);
+      mutableState = { ...mutableState, ...patch };
+    },
     shouldUseCustomRegistrationEmail: () => false,
     STANDARD_MAIL_VERIFICATION_RESEND_INTERVAL_MS: 5000,
     throwIfStopped: () => {},
     validateVerificationCodeFreshness,
     waitForManualEmailVerification: async (request) => {
+      calls.sequence.push('manualWait');
       calls.manualWaits.push(request);
       if (options.manualError === 'stop') throw stopError;
       return options.manualResult || { pageState: 'profile' };
@@ -191,6 +202,32 @@ test('manual setting after prepare skips mailbox resolvers and completes after m
     nodeId: 'fetch-signup-code',
     payload: { manualEmailVerification: true, pageState: 'home', skipProfileStep: true },
   }]);
+});
+
+test('Step 4 marks same-email manual use before waiting and preserves submit count', async () => {
+  const { calls, executor } = createStep4Harness({
+    stateSnapshots: [{
+      email: 'User@Example.com',
+      manualEmailVerificationEnabled: true,
+      step4VerificationRisk: {
+        email: 'user@example.com',
+        submitCount: 2,
+        manualUsed: false,
+      },
+    }],
+  });
+
+  await executor.executeStep4({ email: 'User@Example.com' });
+
+  assert.deepEqual(calls.statePatches[0], {
+    step4VerificationRisk: {
+      email: 'user@example.com',
+      submitCount: 2,
+      manualUsed: true,
+    },
+  });
+  assert.equal(calls.manualWaits.length, 1);
+  assert.equal(calls.sequence.indexOf('setState') < calls.sequence.indexOf('manualWait'), true);
 });
 
 test('already verified prepare response completes without manual wait', async () => {
@@ -306,6 +343,7 @@ test('manual fallback wait stop is not recaught as automatic failure', async () 
 test('signup registry passes manual verification and freshness deps into step 4', () => {
   let step4Deps = null;
   const getState = async () => ({});
+  const setState = async () => {};
   const waitForManualEmailVerification = async () => {};
   const root = {
     MultiPageBackgroundVerificationFlow: {
@@ -326,6 +364,7 @@ test('signup registry passes manual verification and freshness deps into step 4'
   registryApi.createSignupExecutorRegistry({
     root,
     getState,
+    setState,
     isStopError: () => false,
     isVerificationMailPollingError: () => false,
     validateVerificationCodeFreshness,
@@ -333,6 +372,7 @@ test('signup registry passes manual verification and freshness deps into step 4'
   });
 
   assert.equal(step4Deps.getState, getState);
+  assert.equal(step4Deps.setState, setState);
   assert.equal(step4Deps.waitForManualEmailVerification, waitForManualEmailVerification);
   assert.equal(step4Deps.validateVerificationCodeFreshness, validateVerificationCodeFreshness);
   assert.equal(typeof step4Deps.isStopError, 'function');

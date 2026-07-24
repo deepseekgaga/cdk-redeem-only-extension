@@ -189,6 +189,7 @@
         sendToContentScript: deps.sendToContentScript,
         sendToContentScriptResilient: deps.sendToContentScriptResilient,
         setPasswordState: deps.setPasswordState,
+        setState: deps.setState,
         isRetryableContentScriptTransportError: deps.isRetryableContentScriptTransportError,
         shouldUseCustomRegistrationEmail: deps.shouldUseCustomRegistrationEmail,
         STANDARD_MAIL_VERIFICATION_RESEND_INTERVAL_MS: deps.STANDARD_MAIL_VERIFICATION_RESEND_INTERVAL_MS,
