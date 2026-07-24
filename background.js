@@ -87,6 +87,7 @@ importScripts(
   'background/auto-run-controller.js',
   'background/tab-runtime.js',
   'background/navigation-utils.js',
+  'background/failure-log-recorder.js',
   'background/logging-status.js',
   'background/steps/registry.js',
   'data/step-definitions.js',
@@ -8523,6 +8524,11 @@ const navigationUtils = self.MultiPageBackgroundNavigationUtils?.createNavigatio
   sourceRegistry,
 });
 
+const failureLogRecorder = self.MultiPageBackgroundFailureLogRecorder?.createFailureLogRecorder({
+  chrome,
+  getState,
+});
+
 const loggingStatus = self.MultiPageBackgroundLoggingStatus?.createLoggingStatus({
   chrome,
   DEFAULT_STATE,
@@ -8531,6 +8537,7 @@ const loggingStatus = self.MultiPageBackgroundLoggingStatus?.createLoggingStatus
   getState,
   isRecoverableStep9AuthFailure,
   LOG_PREFIX,
+  onLogEntry: (entry) => failureLogRecorder?.recordLogEntry(entry),
   setState,
   sourceRegistry,
   STOP_ERROR_MESSAGE,
@@ -8627,6 +8634,10 @@ async function handleCloudflareSecurityBlocked(error) {
   const title = getTerminalSecurityBlockedTitle(error);
   const message = getTerminalSecurityBlockedMessage(error);
   const alertText = getTerminalSecurityBlockedAlertText(error);
+  await failureLogRecorder?.recordFailure({
+    kind: 'cloudflare',
+    error,
+  }).catch(() => null);
   await requestStop({ logMessage: message });
   broadcastSecurityBlockedAlert(title, message, alertText);
   return message;

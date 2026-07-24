@@ -356,6 +356,7 @@ function checkStaticContracts() {
   const autoRunStatus = readText('background/bootstrap/auto-run-status.js');
   const autoRunSummaryBuilder = readText('background/auto-run/summary-builder.js');
   const autoRunLogSnapshot = readText('background/auto-run/log-snapshot.js');
+  const failureLogRecorder = readText('background/failure-log-recorder.js');
   const autoRunRetryPolicy = readText('background/auto-run/retry-policy.js');
   const autoRunSessionRunner = readText('background/auto-run/session-runner.js');
   const autoRunController = readText('background/auto-run-controller.js');
@@ -907,6 +908,14 @@ function checkStaticContracts() {
   assertIncludes(autoRunLogSnapshot, 'MultiPageBackgroundAutoRunLogSnapshot', 'background auto-run log snapshot global');
   assertIncludes(autoRunLogSnapshot, 'createAutoRunLogSnapshot', 'background auto-run log snapshot factory');
   assertIncludes(autoRunLogSnapshot, 'replayPreviousSuccessfulAutoRunRoundLogSnapshot', 'background auto-run log snapshot replay helper');
+  assertIncludes(background, "'background/failure-log-recorder.js'", 'background failure log recorder script load');
+  assertIncludes(failureLogRecorder, 'MultiPageBackgroundFailureLogRecorder', 'background failure log recorder global');
+  assertIncludes(failureLogRecorder, 'createFailureLogRecorder', 'background failure log recorder factory');
+  assertIncludes(failureLogRecorder, "'failureLogSnapshots'", 'background failure log recorder storage key');
+  assertIncludes(failureLogRecorder, 'storage?.local', 'background failure log recorder durable storage');
+  assertIncludes(failureLogRecorder, 'downloads.download', 'background failure log recorder download API');
+  assertIncludes(failureLogRecorder, 'saveAs: false', 'background failure log recorder automatic download');
+  assertIncludes(failureLogRecorder, "conflictAction: 'uniquify'", 'background failure log recorder conflict handling');
   assertIncludes(autoRunRetryPolicy, 'MultiPageBackgroundAutoRunRetryPolicy', 'background auto-run retry policy global');
   assertIncludes(autoRunRetryPolicy, 'createAutoRunRetryPolicy', 'background auto-run retry policy factory');
   assertIncludes(autoRunRetryPolicy, 'evaluateAttemptFailure', 'background auto-run retry policy classifier');

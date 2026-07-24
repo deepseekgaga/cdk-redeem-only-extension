@@ -49,8 +49,8 @@ test('diagnostic sanitizer removes credentials but preserves failure context', (
 });
 
 test('failure filename uses the diagnostic folder and normalized failure kind', () => {
-  const fileName = recorderApi.buildFailureLogFileName('cloudflare', new Date('2026-07-24T07:44:35.123Z'));
-  assert.equal(fileName, 'CDK-REDEEM-ONLY-logs/2026-07-24_07-44-35-123-cloudflare.json');
+  const fileName = recorderApi.buildFailureLogFileName('cloudflare', new Date(2026, 6, 24, 15, 44, 35, 123));
+  assert.equal(fileName, 'CDK-REDEEM-ONLY-logs/2026-07-24_15-44-35-123-cloudflare.json');
 });
 ```
 

@@ -9,6 +9,7 @@
       getState,
       isRecoverableStep9AuthFailure,
       LOG_PREFIX,
+      onLogEntry,
       setState,
       sourceRegistry = null,
       STOP_ERROR_MESSAGE,
@@ -75,6 +76,13 @@
       if (logs.length > 500) logs.splice(0, logs.length - 500);
       await setState({ logs });
       chrome.runtime.sendMessage({ type: 'LOG_ENTRY', payload: entry }).catch(() => { });
+      if (typeof onLogEntry === 'function') {
+        try {
+          await onLogEntry(entry);
+        } catch (_) {
+          // Diagnostic capture must never break the workflow log path.
+        }
+      }
     }
 
     async function setNodeStatus(nodeId, status) {
