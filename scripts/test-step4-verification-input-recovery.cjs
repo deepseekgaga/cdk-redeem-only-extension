@@ -8,6 +8,7 @@ const { createVerificationResendController } = globalThis.MultiPageVerificationR
 test('step 4 reloads a stale email-verification page before filling a fetched code', async () => {
   const messages = [];
   const reloads = [];
+  const state = { email: 'user@example.com' };
   let prepareAttempts = 0;
 
   const controller = createVerificationResendController({
@@ -32,6 +33,7 @@ test('step 4 reloads a stale email-verification page before filling a fetched co
         },
       },
     },
+    getState: async () => ({ ...state }),
     getTabId: async () => 41,
     isRetryableVerificationTransportError: () => false,
     sendToContentScriptResilient: async (_source, message) => {
@@ -51,10 +53,13 @@ test('step 4 reloads a stale email-verification page before filling a fetched co
       throw new Error(`unexpected message: ${message.type}`);
     },
     sleepWithStop: async () => {},
+    setState: async (patch) => Object.assign(state, patch),
     throwIfStopped: () => {},
   });
 
-  const result = await controller.submitVerificationCode(4, '123456');
+  const result = await controller.submitVerificationCode(4, '123456', {
+    verificationState: state,
+  });
 
   assert.equal(result.success, true);
   assert.equal(prepareAttempts, 2);
